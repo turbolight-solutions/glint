@@ -1,0 +1,19 @@
+--- a/rfc5911.txt
++++ b/rfc5911.txt
+@@ -2723,14 +2723,14 @@
+   id-aes128-GCM OBJECT IDENTIFIER ::= { aes 6 }
+ 
+   cea-aes192-GCM CONTENT-ENCRYPTION ::= {
+-          IDENTIFIER id-aes128-GCM
++          IDENTIFIER id-aes192-GCM
+           PARAMS TYPE GCMParameters ARE required
+           SMIME-CAPS { IDENTIFIED BY id-aes192-GCM }
+   }
+   id-aes192-GCM OBJECT IDENTIFIER ::= { aes 26 }
+ 
+   cea-aes256-GCM CONTENT-ENCRYPTION ::= {
+-          IDENTIFIER id-aes128-GCM
++          IDENTIFIER id-aes256-GCM
+           PARAMS TYPE GCMParameters ARE required
+           SMIME-CAPS { IDENTIFIED BY id-aes256-GCM }
+   }

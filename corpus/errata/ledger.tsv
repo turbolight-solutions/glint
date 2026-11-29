@@ -119,7 +119,8 @@ rfc	errata_id	decision	by	fingerprint	rule	note
 4055	1468	not-applicable	claude	aec6e1db3dc85d8f	asn1	prose of section 3
 4055	1676	not-applicable	claude	5357dc9f5c61a361	asn1	mfg1 -> mgf1 in the prose of sections 3.1 and 4.1, outside the inline ASN.1
 4056	7280	not-applicable	claude	33df8df06cd945fd	asn1	RSASAA-PSS typo in the prose of section 2.2
-4108	4093	patched	human	407bd256296a20ff	asn1	adds id-aa-fwPkgMessageDigest and FirmwarePackageMessageDigest (section 2.2.10) after FirmwarePackageInfo in the module, and imports AlgorithmIdentifier from PKIX1Explicit88 [PROFILE] as RFC 3852 does (Reported erratum 9288 files the import); the section 2.2.10 inline copies already have the text
+4108	4093	patched	claude	407bd256296a20ff	asn1	adds id-aa-fwPkgMessageDigest and FirmwarePackageMessageDigest (section 2.2.10) after FirmwarePackageInfo in the module; the section 2.2.10 inline copies already have the text. Loss: E110, AlgorithmIdentifier is not imported, which erratum 9288 reports and corrects
+4108	9288	patched	claude	c763f1622d7c7ae4	asn1	imports AlgorithmIdentifier FROM PKIX1Explicit88 [PROFILE] in CMSFirmwareWrapper (needed by erratum 4093's FirmwarePackageMessageDigest); the IMPORTS-ending ; moves after it. Gain: clears the E110 erratum 4093 left
 4120	7022	not-applicable	claude	274abcfce1ecaf63	asn1	checksumtype -> cksumtype in the prose of section 5.2.6.2; the ASN.1 already says cksumtype
 4210	3949	patched	claude	e217e1f8af891fc5	asn1	caPubs: SEQUENCE OF Certificate -> CMPCertificate in CertRepMessage, section 5.3.4 inline ASN.1, as the Appendix F module has it (the notes say the module is right)
 4210	4078	patched	claude	1f3f269ddbfddb3a	asn1	CertOrEncCert certificate: [0] Certificate -> [0] CMPCertificate, section 5.3.4 inline ASN.1, as the Appendix F module has it
@@ -198,6 +199,7 @@ rfc	errata_id	decision	by	fingerprint	rule	note
 5280	6414	patched	claude	796b33fa9b1941b3	asn1	key usage comment on id-kp-serverAuth in the section 4.2.1.12 inline ASN.1: digitalSignature and/or (keyEncipherment or keyAgreement); on top of erratum 5802's TLS server authentication line
 5280	7658	not-applicable	claude	5d2bf0685bdf571e	asn1	hyperlink in the prose of section 7.1
 5280	7661	not-applicable	claude	615ce4e9ed69fa3f	asn1	prose of section 3.5
+5280	9259	not-applicable	claude	b31654b9414f03d3	asn1	prose of section 6.1.5
 5408	5838	patched	claude	bc381453c8fed540	asn1	SEQUENCE SIZE (1..MAX) OF IBEPublicParameter (SIZE was missing) in the IBEARCH-module and in the section 4.2 inline copy
 5415	1832	not-applicable	claude	a6102c73de7ff346	asn1	prose of section 4.6.40 (Board Data)
 5415	3187	not-applicable	claude	0e66f9016950101c	asn1	state machine figure in section 2.3, not ASN.1
@@ -236,7 +238,8 @@ rfc	errata_id	decision	by	fingerprint	rule	note
 5911	2648	patched	claude	36ab612db25d4d6a	asn1	AttributeCertificateVersion1-2009 import in CryptographicMessageSyntax-2009 moved to the PKIX module arc; no inline copy. Loss: W102 for the member-body(2) node the erratum keeps, which erratum 2665 reports and corrects
 5911	2665	patched	claude	92f769d3975af635	asn1	AttributeCertificateVersion1-2009 import OID in CryptographicMessageSyntax-2009: identified-organization(3), not member-body(2) (on top of erratum 2648); no inline copy
 5911	3128	patched	claude	7d02d4513bb6d52e	asn1	ERS module (section 8) imports ContentInfo FROM CryptographicMessageSyntax-2009 (was CryptographicMessageSyntax2004); no inline copy
-5912	2649	patched	human	accc1f2cfa342abd	modules	module header OID moved to the PKIX arc, identified-organization(3) dod(6) ... pkix(7) id-mod(0) id-mod-v1AttrCert-02(49), as pending erratum 9255 corrects (the verified text has member-body(2) dod(6)); matches the RFC 5911 and RFC 6268 imports
+5911	9285	patched	claude	2f281f8a42d24167	asn1	IDENTIFIER of cea-aes192-GCM and cea-aes256-GCM: id-aes128-GCM -> id-aes192-GCM / id-aes256-GCM in CMS-AES-CCM-and-AES-GCM-2009; no inline copy. Gain: clears the duplicate-UNIQUE E156 in that module
+5912	2649	needs-human	claude	accc1f2cfa342abd	asn1	the erratum is wrong itself: its module header OID puts dod(6) under member-body(2); erratum 9255 corrects it to identified-organization(3) dod(6) ... id-mod-v1AttrCert-02(49) and is patched instead; rejection of 2649 has been requested
 5912	2839	patched	claude	237dde456be4baf1	modules	adds anyPolicy OBJECT IDENTIFIER ::= { id-ce-certificatePolicies 0 } to PKIX1Implicit-2009 (as in RFC 5280)
 5912	3130	patched	human	3df522bd9cf90029	modules	TYPE added to ct-encKeyWithID, the four ct-scvp-* content types, ct-PKIData and ct-PKIResponse (needs RFC 5911 erratum 2612)
 5912	3259	patched	claude	3519992986d4829d	modules	OCSP-2009 module imports CRLReason from PKIX1Implicit-2009 instead of redefining it as INTEGER
@@ -244,6 +247,7 @@ rfc	errata_id	decision	by	fingerprint	rule	note
 5912	3692	patched	claude	0b207fb77e84827a	modules	adds ext-AuthorityInfoAccess to crlExtensions (RFC 5280 section 5.2.7)
 5912	4244	patched	claude	438ea3e74bdb5a35	modules	at-x520StateOrProvinceName, at-x520OrganizationName, at-x520OrganizationalUnitName use their X520* types
 5912	6806	patched	claude	e47bc0103c8f154d	modules	pk-rsa: PARAMS TYPE NULL ARE required (RFC 3279 section 2.3.1)
+5912	9255	patched	claude	3e9a71a44b460a08	asn1	module header OID of AttributeCertificateVersion1-2009 moved to the PKIX arc: identified-organization(3) dod(6) internet(1) security(5) mechanisms(5) pkix(7) id-mod(0) id-mod-v1AttrCert-02(49), matching the RFC 5911 and RFC 6268 imports; replaces erratum 2649 (wrong itself, needs-human); no inline copy. Gain: clears the W102 in CryptographicMessageSyntax-2009 and -2010
 5913	5890	patched	claude	57989ac18be743e6	asn1	id-pe-authorityClearanceConstraints -> id-pe-clearanceConstraints in the section 3 inline ASN.1, as the Appendix A module ClearanceConstraints names it
 5914	2667	patched	human	7751c50cb68bc6cf	asn1	TrustAnchorInfoModule imports CONTENT-TYPE from CryptographicMessageSyntax-2009 instead of defining PKCS7-CONTENT-TYPE; trust-anchor-list is CONTENT-TYPE with TYPE, in the module and in the section 3 inline copy (the notes say the definition must use the CMS class); needs RFC 5911 erratum 2612, patched
 5915	2698	not-applicable	claude	8136d343f886affe	asn1	PEM encoding prose in section 4

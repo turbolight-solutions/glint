@@ -1,6 +1,6 @@
 --- a/rfc5912.txt
 +++ b/rfc5912.txt
-@@ -1883,8 +1883,8 @@
+@@ -1881,8 +1881,8 @@
  7.  ASN.1 Module for RFC 3852 (Attribute Certificate v1)
  
    AttributeCertificateVersion1-2009
