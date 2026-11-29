@@ -24,7 +24,9 @@ and `corpus/errata/README.md`.
 
 `glint errata` below stands for `cargo run -q --release -p glint-asn1 -- errata`. It reads the mirror `corpus/fetch.sh`
 keeps (`corpus/cache`); run with `--corpus-dir`/`--cache-dir` when they are elsewhere. `queue` needs corpus data
-(`--corpus FILE`, `$GLINT_CORPUS` or the installed data) for the RFCs that have modules.
+for the RFCs that have modules: `$GLINT_CORPUS`, the installed data, or `--corpus FILE`. Like `--corpus-dir` and
+`--cache-dir`, `--corpus` belongs to `errata`, not to its subcommand, so it goes before the subcommand:
+`glint errata --corpus FILE queue`. A local corpus-build leaves the file at `corpus/out/data/v*/BUILD/corpus.json`.
 
 Arguments: `$ARGUMENTS` (passed to `queue`: `--rfc N` limits the session to one RFC, `--limit K` to the first K).
 
