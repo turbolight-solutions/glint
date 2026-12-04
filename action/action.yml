@@ -105,8 +105,8 @@ runs:
         done <<< "$FILES"
         if [ ${#docs[@]} -eq 0 ]; then echo "::error::No documents to check"; exit 2; fi
         sarif="$RUNNER_TEMP/glint.sarif"
-        glint check --format sarif ${args[@]+"${args[@]}"} "${docs[@]}" > "$sarif"
-        status=$?
+        status=0
+        glint check --format sarif ${args[@]+"${args[@]}"} "${docs[@]}" > "$sarif" || status=$?
         # Show the findings in the job log too.
         glint check --color never ${args[@]+"${args[@]}"} "${docs[@]}" || true
         echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
