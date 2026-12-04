@@ -172,3 +172,81 @@ fn policy_codes() {
     let mixed = run("T ::= SEQUENCE { a ANY }\nC ::= CLASS { &id INTEGER }");
     assert!(mixed.contains(&"W170"), "{mixed:?}");
 }
+
+// X.683 9.5 with X.680 14.4-14.7: an actual parameter is read as what its dummy stands for, then checked like the same
+// construct written elsewhere
+const ALGORITHMS: &str = "ALG ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Params OPTIONAL }
+  WITH SYNTAX { IDENTIFIER &id [PARAMS &Params] }
+OTHER ::= CLASS { &id OBJECT IDENTIFIER UNIQUE }
+AlgId { ALG-TYPE, ALG-TYPE : AlgSet } ::= SEQUENCE {
+  algorithm ALG-TYPE.&id({AlgSet}),
+  parameters ALG-TYPE.&Params({AlgSet}{@algorithm}) OPTIONAL }
+id-a OBJECT IDENTIFIER ::= { 1 2 3 }
+alg-a ALG ::= { IDENTIFIER id-a }
+Algs ALG ::= { alg-a, ... }
+Others OTHER ::= { ... }
+Pair ::= SEQUENCE { x INTEGER, y BOOLEAN }
+Holder { T } ::= SEQUENCE { held T }
+WithPair { Pair : p } ::= SEQUENCE { a Pair DEFAULT p }
+Ranged { INTEGER : Allowed } ::= INTEGER (Allowed)
+ForAlg { ALG : alg } ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT alg.&id }";
+
+fn with_algorithms(body: &str) -> Vec<&'static str> {
+    run(&format!("{ALGORITHMS}\n{body}"))
+}
+
+#[test]
+fn e110_names_inside_actual_parameters() {
+    for body in [
+        // a class, as in draft-ietf-plants-merkle-tree-certs before PUBLIC-KEY was imported
+        "U ::= AlgId { UNDEF-CLASS, {Algs} }",
+        // object sets and objects, governed by the class given as the first actual
+        "U ::= AlgId { ALG, {UndefAlgs} }",
+        "U ::= AlgId { ALG, {alg-a | undefAlg} }",
+        "U ::= AlgId { ALG, {{ IDENTIFIER undefOid }} }",
+        "U ::= ForAlg { undefAlg }",
+        "U ::= ForAlg { { IDENTIFIER undefOid PARAMS UndefParams } }",
+        // types
+        "U ::= Holder { UndefType }",
+        "U ::= Holder { SEQUENCE { b UndefType } }",
+        "U ::= Holder { INTEGER (0..undefBound) }",
+        "U ::= Holder { Holder { UndefType } }",
+        // values and value sets
+        "U ::= WithPair { { x undefX, y TRUE } }",
+        "U ::= Ranged { { 1 | undefN } }",
+    ] {
+        let found = with_algorithms(body);
+        assert!(found.contains(&"E110"), "{body}: {found:?}");
+    }
+}
+
+#[test]
+fn e155_object_set_actual_of_another_class() {
+    let found = with_algorithms("U ::= AlgId { ALG, {Others} }");
+    assert!(found.contains(&"E155"), "{found:?}");
+}
+
+#[test]
+fn e167_braced_actual_value_checked_against_its_governor() {
+    let found = with_algorithms("U ::= WithPair { { x 1 } }");
+    assert!(found.contains(&"E167"), "{found:?}");
+}
+
+#[test]
+fn defined_names_inside_actual_parameters_are_clean() {
+    let found = with_algorithms(
+        "U1 ::= AlgId { ALG, {Algs} }
+U2 ::= AlgId { ALG, {alg-a | Algs, ...} }
+U3 ::= AlgId { ALG, {{ IDENTIFIER id-a PARAMS NULL }} }
+U4 ::= ForAlg { alg-a }
+U5 ::= Holder { SEQUENCE { b Pair, c INTEGER (0..10) DEFAULT 1 } }
+U6 ::= WithPair { { x 1, y TRUE } }
+U7 ::= Ranged { { 1 | 2 } }
+U8 { ALG-TYPE, ALG-TYPE : Set } ::= SEQUENCE { a AlgId { ALG-TYPE, {Set} } }
+U9 ::= U8 { ALG, {Algs} }
+U10 ::= SEQUENCE {
+  id ALG.&id({Algs}),
+  value Holder { ALG.&Params({Algs}{@.id}) } }",
+    );
+    assert!(found.is_empty(), "{found:?}");
+}

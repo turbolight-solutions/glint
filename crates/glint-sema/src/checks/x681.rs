@@ -801,7 +801,7 @@ fn check_object_assignment(ctx: &mut Ctx<'_, '_, '_>, sym: SymRef, symbol: &Symb
     }
 }
 
-fn check_object_body(
+pub(super) fn check_object_body(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
     class: &ClassInfo,
@@ -824,7 +824,7 @@ fn check_object_body(
     }
     let scope = ctx.sem.scope_of(&symbol.node);
     for setting in &parsed.info.settings {
-        check_setting_references(ctx, symbol, &scope, setting);
+        check_setting_references(ctx, symbol, class, &scope, setting);
     }
 }
 
@@ -832,6 +832,7 @@ fn check_object_body(
 fn check_setting_references(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
+    class: &ClassInfo,
     scope: &[Dummy],
     setting: &crate::sem::Setting,
 ) {
@@ -848,7 +849,14 @@ fn check_setting_references(
                 glint_syntax::PrefixKind::Type,
                 options,
             );
-            check_fragment_references(ctx, symbol, scope, &parsed.parse.syntax());
+            let root = parsed.parse.syntax();
+            match root
+                .children()
+                .find(|n| crate::view::is_type_node(n.kind()))
+            {
+                Some(ty) if parsed.ok => super::actuals::check_type_fragment(ctx, symbol, &ty),
+                _ => check_fragment_references(ctx, symbol, scope, &root),
+            }
         }
         FieldKind::FixedValue
         | FieldKind::VariableValue
@@ -866,7 +874,7 @@ fn check_setting_references(
             if let [only] = toks.as_slice()
                 && only.kind == SyntaxKind::LowerName
                 && !scope.iter().any(|d| d.name == only.text)
-                && !is_identifier_of_governor(ctx, symbol, setting, &only.text)
+                && !is_identifier_of_governor(ctx, class, setting, &only.text)
             {
                 check_reference(ctx, symbol, None, &only.text, only.range, "value");
             }
@@ -934,7 +942,7 @@ fn check_object_reference_rhs(
 }
 
 /// Checks a reference to an object or object set where a member of `class` is needed (X.681 12.10 a-b).
-fn check_named_object(
+pub(super) fn check_named_object(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
     scope: &[Dummy],
@@ -1509,17 +1517,23 @@ impl Ctx<'_, '_, '_> {
 /// (X.680 19.12, 20.11, 20.13).
 fn is_identifier_of_governor(
     ctx: &Ctx<'_, '_, '_>,
-    symbol: &Symbol,
+    class: &ClassInfo,
     setting: &crate::sem::Setting,
     name: &str,
 ) -> bool {
     if setting.kind != FieldKind::FixedValue {
         return !matches!(setting.kind, FieldKind::Object(_));
     }
-    let Some(governor) = governor_of_setting(ctx, symbol, setting) else {
+    let Some(governor) = class
+        .field(&setting.field)
+        .and_then(|field| field.governor.clone())
+    else {
         return true;
     };
-    let Some(peeled) = ctx.graph.peel_type_through_tags(governor.0, &governor.1) else {
+    let Some(peeled) = ctx
+        .graph
+        .peel_type_through_tags(class.sym.module, &governor)
+    else {
         return true;
     };
     match peeled.node.kind() {
@@ -1531,27 +1545,4 @@ fn is_identifier_of_governor(
         SyntaxKind::DefinedType | SyntaxKind::AnyType => true,
         _ => false,
     }
-}
-
-/// The governing type of the field a setting sets, and the module it is written in.
-fn governor_of_setting(
-    ctx: &Ctx<'_, '_, '_>,
-    symbol: &Symbol,
-    setting: &crate::sem::Setting,
-) -> Option<(crate::graph::ModuleId, SyntaxNode)> {
-    let sym = SymRef {
-        module: ctx.module,
-        index: ctx
-            .loaded
-            .model
-            .symbols
-            .iter()
-            .position(|s| s.name_range == symbol.name_range)?,
-    };
-    let ClassRes::Class(class) = ctx.sem.governor_class(sym) else {
-        return None;
-    };
-    let info = ctx.sem.class_info(class)?;
-    let field = info.field(&setting.field)?;
-    Some((class.module, field.governor.clone()?))
 }

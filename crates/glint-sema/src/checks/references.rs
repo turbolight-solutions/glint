@@ -102,6 +102,15 @@ fn check_defined_and_imported(ctx: &mut Ctx<'_, '_, '_>) {
     }
 }
 
+/// Checks the type and class references in `node` itself and below it, as `walk` does for an assignment.
+pub(super) fn check_fragment(ctx: &mut Ctx<'_, '_, '_>, symbol: &Symbol, node: &SyntaxNode) {
+    match node.kind() {
+        SyntaxKind::DefinedType => check_type_reference(ctx, symbol, node),
+        SyntaxKind::ObjectClassFieldType => check_class_reference(ctx, symbol, node),
+        _ => walk(ctx, symbol, node),
+    }
+}
+
 fn walk(ctx: &mut Ctx<'_, '_, '_>, symbol: &Symbol, node: &SyntaxNode) {
     for child in node.children() {
         match child.kind() {

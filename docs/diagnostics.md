@@ -27,7 +27,7 @@ Implemented so far (M1, M2, M3, M4, M5, the decoder of the codegen and decoder d
 | `I109` | info | Import resolved to a module of an Internet-Draft | policy | `tests/imports.rs` |
 | `W106` | warning | IMPORTS gives no OID for a module that has a definitive OID | X.680 13.12 | `tests/imports.rs` |
 | `E107` | error | Value reference in an `AssignedIdentifier` does not meet 13.9 | X.680 13.9 | `tests/imports.rs` |
-| `E110` | error | Undefined reference, or external reference to a module or symbol absent from IMPORTS. Covers type, class and value references (including OID components and tag numbers); names inside class definitions, object bodies and object sets are checked too | X.680 14.4–14.7 | `tests/symbols.rs` |
+| `E110` | error | Undefined reference, or external reference to a module or symbol absent from IMPORTS. Covers type, class and value references (including OID components and tag numbers); names inside class definitions, object bodies, object sets, value sets and actual parameters are checked too, an actual parameter once its dummy says what it is | X.680 14.4–14.7 | `tests/symbols.rs`, `tests/x683.rs` |
 | `E111` | error | Two assignments with the same name | X.680 13.21; X.683 8.2 | `tests/symbols.rs` |
 | `W112` | warning | Unused import (no mention of the name outside IMPORTS/EXPORTS) | policy | `tests/symbols.rs` |
 | `E113` | error | Duplicate identifier among components (after `COMPONENTS OF`) or alternatives | X.680 25.14, 29.10 | `tests/tags.rs` |
@@ -71,7 +71,7 @@ Implemented so far (M1, M2, M3, M4, M5, the decoder of the codegen and decoder d
 | `E164` | error | Illegal recursion: a parameterized value, value set, object or object set that refers to itself; a recursive path whose actual parameter mixes a dummy with other text (a lone `{ dummy }` is accepted); a parameterized type that refers to itself with nothing to end the recursion | X.683 8.6–8.8 | `tests/x683.rs` |
 | `E165` | error | Governor refers to another governed dummy, or to the dummy or the name being defined | X.683 8.9, 8.11 | `tests/x683.rs` |
 | `E166` | error | Right-hand side of a parameterized assignment is only a dummy reference | X.683 8.10 | `tests/x683.rs` |
-| `E167` | error | Actual value not compatible with the governor of its dummy (checked for values written in the same module as the definition) | X.683 8.12 | `tests/x683.rs` |
+| `E167` | error | Actual value or value set not compatible with the governor of its dummy | X.683 8.12 | `tests/x683.rs` |
 | `E168` | error | Parameter of a parameterized abstract syntax not used, directly or through actual parameters, in a constraint | X.683 10.2 | `tests/x683.rs` |
 | `W169` | warning | Variable constraint (it depends on an abstract syntax parameter) with no exception specification | X.683 10.3–10.4 | `tests/x683.rs` |
 | `W170` | warning | 1988 syntax (`ANY`) mixed with X.681 constructs in one module. Not raised for corpus modules | policy | `tests/x683.rs` |
