@@ -424,7 +424,7 @@ fn check_uses(ctx: &mut Ctx<'_, '_, '_>, symbol: &Symbol) {
     }
 }
 
-fn check_type_use(ctx: &mut Ctx<'_, '_, '_>, caller: &Symbol, node: &SyntaxNode) {
+pub(super) fn check_type_use(ctx: &mut Ctx<'_, '_, '_>, caller: &Symbol, node: &SyntaxNode) {
     let Some(Resolved::Sym(target)) = ctx.sem.resolve_defined(ctx.module, node) else {
         return;
     };
@@ -436,7 +436,7 @@ fn check_type_use(ctx: &mut Ctx<'_, '_, '_>, caller: &Symbol, node: &SyntaxNode)
     check_arity_and_forms(ctx, caller, callee, target, list.as_ref(), range);
 }
 
-fn check_value_use(ctx: &mut Ctx<'_, '_, '_>, caller: &Symbol, node: &SyntaxNode) {
+pub(super) fn check_value_use(ctx: &mut Ctx<'_, '_, '_>, caller: &Symbol, node: &SyntaxNode) {
     let toks = tokens(node);
     let Some(first) = toks.iter().find(|t| t.kind() == SyntaxKind::LowerName) else {
         return;
@@ -521,10 +521,14 @@ fn check_arity_and_forms(
                 return;
             }
             let dummies = dummies_of(&callee.node);
-            for (actual, dummy) in actuals.iter().zip(&dummies) {
+            let params: Vec<SyntaxNode> = list
+                .children()
+                .filter(|c| c.kind() == SyntaxKind::ActualParameter)
+                .collect();
+            for (index, (actual, dummy)) in actuals.iter().zip(&dummies).enumerate() {
                 let kind = declared_in(ctx, target, dummy, &dummies);
-                if kind == Declared::ValueLike && form_problem(actual, kind).is_none() {
-                    check_value_actual(ctx, caller, target, dummy, actual);
+                if form_problem(actual, kind).is_none() {
+                    super::actuals::check_actual(ctx, caller, target, &dummies, &params, index);
                 }
                 if let Some(problem) = form_problem(actual, kind) {
                     let finding = Finding::new(
@@ -799,56 +803,6 @@ fn unbroken_self_references(
             for c in node.children() {
                 unbroken_self_references(symbol, &c, broken, out);
             }
-        }
-    }
-}
-
-// X.683 8.12: an actual value must suit the governor of its dummy
-fn check_value_actual(
-    ctx: &mut Ctx<'_, '_, '_>,
-    caller: &Symbol,
-    target: SymRef,
-    dummy: &Dummy,
-    actual: &[Tk],
-) {
-    let (Some(governor), Some(first), Some(last)) =
-        (&dummy.governor, actual.first(), actual.last())
-    else {
-        return;
-    };
-    if target.module != ctx.module
-        || first.kind == SyntaxKind::LBrace
-        || caller.parameters.iter().any(|p| p == &first.text)
-    {
-        return;
-    }
-    let text = ctx.sem.source_text(ctx.module).to_owned();
-    let parsed = glint_syntax::parse_prefix(
-        &text,
-        usize::from(first.range.start()),
-        usize::from(last.range.end()),
-        glint_syntax::PrefixKind::Value,
-        ctx.sem.parse_options(ctx.module),
-    );
-    let Some(value) = parsed
-        .parse
-        .syntax()
-        .children()
-        .find(|n| n.kind() == SyntaxKind::Value)
-    else {
-        return;
-    };
-    let before = ctx.findings.len();
-    super::values::check_value(
-        ctx,
-        caller,
-        governor,
-        &super::values::elems_of(&value),
-        false,
-    );
-    for finding in ctx.findings.iter_mut().skip(before) {
-        if finding.code == "E131" {
-            finding.code = "E167";
         }
     }
 }

@@ -6,7 +6,7 @@ use super::Ctx;
 use super::components::expand;
 use super::references::check_reference;
 use crate::finding::Finding;
-use crate::graph::Found;
+use crate::graph::{Found, ModuleId};
 use crate::model::{Symbol, SymbolKind};
 use crate::view::{
     BaseKind, ComponentList, Region, base_kind_of_node, child, of_element_type, tokens,
@@ -188,7 +188,7 @@ fn is_oid_valued(ctx: &Ctx<'_, '_, '_>, symbol: &Symbol) -> bool {
 }
 
 // X.680 25.12
-fn check_default(ctx: &mut Ctx<'_, '_, '_>, symbol: &Symbol, node: &SyntaxNode) {
+pub(super) fn check_default(ctx: &mut Ctx<'_, '_, '_>, symbol: &Symbol, node: &SyntaxNode) {
     let Some(named) = child(node, SyntaxKind::NamedType) else {
         return;
     };
@@ -297,6 +297,18 @@ pub(super) fn check_value(
     elems: &[Elem],
     allow_min_max: bool,
 ) {
+    check_value_in(ctx, symbol, ctx.module, ty, elems, allow_min_max);
+}
+
+/// Checks `elems`, written in this module, as a value of the type `ty` written in `ty_module`.
+pub(super) fn check_value_in(
+    ctx: &mut Ctx<'_, '_, '_>,
+    symbol: &Symbol,
+    ty_module: ModuleId,
+    ty: &SyntaxNode,
+    elems: &[Elem],
+    allow_min_max: bool,
+) {
     if elems.is_empty() {
         return;
     }
@@ -306,7 +318,7 @@ pub(super) fn check_value(
     {
         return;
     }
-    let Some(peeled) = ctx.graph.peel_type_through_tags(ctx.module, ty) else {
+    let Some(peeled) = ctx.graph.peel_type_through_tags(ty_module, ty) else {
         return;
     };
     let Some(kind) = base_kind_of_node(&peeled.node) else {
@@ -365,7 +377,7 @@ pub(super) fn check_value(
             return;
         }
         (BaseKind::SequenceOf | BaseKind::SetOf, Shape::Brace(group)) => {
-            check_of_value(ctx, symbol, &peeled.node, group);
+            check_of_value(ctx, symbol, &peeled.node, peeled.module, group);
             return;
         }
         _ => false,
@@ -477,7 +489,7 @@ fn check_choice_value(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
     choice: &SyntaxNode,
-    choice_module: crate::graph::ModuleId,
+    choice_module: ModuleId,
     alt: &str,
     rest: &[Elem],
     whole: &[Elem],
@@ -495,9 +507,7 @@ fn check_choice_value(
         }
         return;
     };
-    if choice_module == ctx.module {
-        check_value(ctx, symbol, &alternative.ty, rest, false);
-    }
+    check_value_in(ctx, symbol, choice_module, &alternative.ty, rest, false);
 }
 
 // X.680 25.18-25.20
@@ -505,7 +515,7 @@ fn check_sequence_value(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
     node: &SyntaxNode,
-    node_module: crate::graph::ModuleId,
+    node_module: ModuleId,
     group: &SyntaxNode,
 ) {
     let list = ComponentList::read(node);
@@ -538,10 +548,8 @@ fn check_sequence_value(
             continue;
         };
         given.push(first.text().to_owned());
-        if entry.module == ctx.module {
-            let rest: Vec<Elem> = item.iter().skip(1).cloned().collect();
-            check_value(ctx, symbol, &entry.component.ty, &rest, false);
-        }
+        let rest: Vec<Elem> = item.iter().skip(1).cloned().collect();
+        check_value_in(ctx, symbol, entry.module, &entry.component.ty, &rest, false);
     }
     let missing: Vec<&str> = flat
         .iter()
@@ -564,6 +572,7 @@ fn check_of_value(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
     node: &SyntaxNode,
+    node_module: ModuleId,
     group: &SyntaxNode,
 ) {
     let Some(element_type) = of_element_type(node) else {
@@ -579,6 +588,6 @@ fn check_of_value(
             }
             _ => item,
         };
-        check_value(ctx, symbol, &element_type, &elems, false);
+        check_value_in(ctx, symbol, node_module, &element_type, &elems, false);
     }
 }

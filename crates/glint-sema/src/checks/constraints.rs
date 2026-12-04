@@ -3,19 +3,30 @@
 use glint_syntax::{SyntaxKind, SyntaxNode, TextRange};
 
 use super::Ctx;
-use super::values::{check_value, elems_of};
+use super::values::{check_value_in, elems_of};
 use crate::finding::Finding;
 use crate::graph::{Found, ModuleId};
 use crate::model::{Symbol, SymbolKind};
+use crate::sem::{Kind, SymRef};
 use crate::view::{BaseKind, base_kind_of_node, child, tokens, trimmed_range, type_child};
 
 type Interval = (i128, i128);
 
 pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
     let symbols = ctx.loaded.model.symbols.clone();
-    for symbol in &symbols {
+    for (index, symbol) in symbols.iter().enumerate() {
         if matches!(symbol.kind, SymbolKind::Macro | SymbolKind::Unknown) {
             continue;
+        }
+        let sym = SymRef {
+            module: ctx.module,
+            index,
+        };
+        if ctx.sem.kind(sym) == Kind::ValueSet
+            && let (Some(governor), Some(value)) = (&symbol.type_node, &symbol.value_node)
+            && let Some(group) = child(value, SyntaxKind::BraceGroup)
+        {
+            check_value_set(ctx, symbol, ctx.module, governor, &group);
         }
         for node in symbol.node.descendants() {
             match node.kind() {
@@ -23,7 +34,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                     if let (Some(inner), Some(constraint)) =
                         (type_child(&node), child(&node, SyntaxKind::Constraint))
                     {
-                        check_constraint(ctx, symbol, &inner, &constraint);
+                        check_constraint(ctx, symbol, ctx.module, &inner, &constraint);
                     }
                 }
                 SyntaxKind::SequenceOfType | SyntaxKind::SetOfType => {
@@ -40,6 +51,49 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
     }
 }
 
+/// Reads a value set, `{ ElementSetSpecs }`, which the parser keeps as raw tokens until its governor is known (X.680
+/// 16.7), and checks it as a constraint on `governor`, written in `governor_module`.
+pub(super) fn check_value_set(
+    ctx: &mut Ctx<'_, '_, '_>,
+    symbol: &Symbol,
+    governor_module: ModuleId,
+    governor: &SyntaxNode,
+    group: &SyntaxNode,
+) {
+    let toks = tokens(group);
+    if toks.first().is_none_or(|t| t.kind() != SyntaxKind::LBrace)
+        || toks.last().is_none_or(|t| t.kind() != SyntaxKind::RBrace)
+    {
+        return;
+    }
+    let body = crate::sem::toks::inner(group);
+    let (Some(first), Some(last)) = (body.first(), body.last()) else {
+        return;
+    };
+    let range = TextRange::new(first.range.start(), last.range.end());
+    let text = ctx.sem.source_text(ctx.module);
+    let parsed = glint_syntax::parse_prefix(
+        text,
+        usize::from(range.start()),
+        usize::from(range.end()),
+        glint_syntax::PrefixKind::ElementSet,
+        ctx.sem.parse_options(ctx.module),
+    );
+    if !parsed.ok || parsed.end != range.end() {
+        return;
+    }
+    let Some(constraint) = parsed
+        .parse
+        .syntax()
+        .children()
+        .find(|n| n.kind() == SyntaxKind::Constraint)
+    else {
+        return;
+    };
+    check_constraint(ctx, symbol, governor_module, governor, &constraint);
+    super::references::check_fragment(ctx, symbol, &constraint);
+}
+
 fn check_size_constraint_only(ctx: &mut Ctx<'_, '_, '_>, constraint: &SyntaxNode) {
     for element in leaves(constraint) {
         if element.kind() == SyntaxKind::SizeElement {
@@ -48,9 +102,11 @@ fn check_size_constraint_only(ctx: &mut Ctx<'_, '_, '_>, constraint: &SyntaxNode
     }
 }
 
-fn check_constraint(
+/// Checks `constraint`, written in this module, on the type `parent` written in `parent_module`.
+pub(super) fn check_constraint(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
+    parent_module: ModuleId,
     parent: &SyntaxNode,
     constraint: &SyntaxNode,
 ) {
@@ -66,11 +122,11 @@ fn check_constraint(
     if general {
         return;
     }
-    let Some(peeled) = ctx.graph.peel_type_through_tags(ctx.module, parent) else {
+    let Some(peeled) = ctx.graph.peel_type_through_tags(parent_module, parent) else {
         return;
     };
     let kind = base_kind_of_node(&peeled.node);
-    let parent_root = root_intervals(ctx, ctx.module, parent, 0);
+    let parent_root = root_intervals(ctx, parent_module, parent, 0);
     for element in leaves(constraint) {
         match element.kind() {
             SyntaxKind::SizeElement => {
@@ -95,17 +151,25 @@ fn check_constraint(
                     not_applicable(ctx, &element, "a value range", kind);
                     continue;
                 }
-                check_range(ctx, symbol, parent, &element, kind, parent_root.as_deref());
+                check_range(
+                    ctx,
+                    symbol,
+                    parent_module,
+                    parent,
+                    &element,
+                    kind,
+                    parent_root.as_deref(),
+                );
             }
             SyntaxKind::ValueElement => {
-                if kind == Some(BaseKind::Integer)
-                    && let Some(value) = child(&element, SyntaxKind::Value)
-                {
-                    check_value(ctx, symbol, parent, &elems_of(&value), false);
-                    if let (Some(root), Some(n)) = (
-                        parent_root.as_deref(),
-                        ctx.eval.eval_integer(ctx.module, &value),
-                    ) {
+                if let Some(value) = child(&element, SyntaxKind::Value) {
+                    check_value_in(ctx, symbol, parent_module, parent, &elems_of(&value), false);
+                    if kind == Some(BaseKind::Integer)
+                        && let (Some(root), Some(n)) = (
+                            parent_root.as_deref(),
+                            ctx.eval.eval_integer(ctx.module, &value),
+                        )
+                    {
                         outside_parent(ctx, root, n, trimmed_range(&value));
                     }
                 }
@@ -279,6 +343,7 @@ fn read_bounds(ctx: &Ctx<'_, '_, '_>, element: &SyntaxNode) -> Option<(Bound, Bo
 fn check_range(
     ctx: &mut Ctx<'_, '_, '_>,
     symbol: &Symbol,
+    parent_module: ModuleId,
     parent: &SyntaxNode,
     element: &SyntaxNode,
     kind: Option<BaseKind>,
@@ -286,7 +351,7 @@ fn check_range(
 ) {
     if kind == Some(BaseKind::Integer) {
         for value in element.children().filter(|c| c.kind() == SyntaxKind::Value) {
-            check_value(ctx, symbol, parent, &elems_of(&value), true);
+            check_value_in(ctx, symbol, parent_module, parent, &elems_of(&value), true);
         }
     }
     let Some((lo, hi)) = read_bounds(ctx, element) else {

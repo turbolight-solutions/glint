@@ -33,19 +33,28 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
             }) {
                 continue;
             }
-            check_constrained(ctx, symbol, &node);
+            check_constrained(ctx, symbol, &node, true);
         }
     }
 }
 
-fn check_constrained(ctx: &mut Ctx<'_, '_, '_>, symbol: &Symbol, node: &SyntaxNode) {
+/// Checks the general constraints of `node`; `in_structure` is false for a type read apart from the type it ends up
+/// in (an actual parameter), whose `@` references cannot be followed yet (X.682 10.7).
+pub(super) fn check_constrained(
+    ctx: &mut Ctx<'_, '_, '_>,
+    symbol: &Symbol,
+    node: &SyntaxNode,
+    in_structure: bool,
+) {
     let Some(base) = type_child(node) else { return };
     let Some(constraint) = child(node, SyntaxKind::Constraint) else {
         return;
     };
     for spec in constraint.children() {
         match spec.kind() {
-            SyntaxKind::TableConstraint => check_table(ctx, symbol, node, &base, &spec),
+            SyntaxKind::TableConstraint => {
+                check_table(ctx, symbol, node, &base, &spec, in_structure);
+            }
             SyntaxKind::ContentsConstraint => check_contents(ctx, node, &base, &spec),
             SyntaxKind::UserDefinedConstraint => check_user_defined(ctx, symbol, &spec),
             _ => {}
@@ -110,6 +119,7 @@ fn check_table(
     constrained: &SyntaxNode,
     base_node: &SyntaxNode,
     table: &SyntaxNode,
+    in_structure: bool,
 ) {
     let groups: Vec<SyntaxNode> = table
         .children()
@@ -140,6 +150,7 @@ fn check_table(
     };
     check_constraining_set(ctx, symbol, class, set);
     if has_relation
+        && in_structure
         && let (Some(relation), Base::FieldType { class, field }) = (groups.get(1), &base)
     {
         check_relation(ctx, constrained, set, relation, *class, field);
