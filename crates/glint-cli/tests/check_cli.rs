@@ -538,10 +538,10 @@ END",
 }
 
 #[test]
-fn only_the_errors_of_an_imported_module_are_reported() {
+fn only_the_errors_of_an_imported_rfc_module_are_reported_but_all_the_findings_of_a_draft_module() {
     let dir = scratch("dependency-errors");
     // `FromRfc` and `FromDraft` each import from `Base` without its OID (W106), and `FromDraft` refers to a type it does
-    // not define (E110): only that error is reported, whatever the source of the module.
+    // not define (E110): the RFC's warning is not reported, since the RFC cannot change, but the draft's findings are.
     let importer = |name: &str, oid: &str, extra: &str| {
         format!(
             "{name} {{ {oid} }} DEFINITIONS ::= BEGIN
@@ -610,14 +610,18 @@ END",
         .output()
         .unwrap();
     let diagnostics = json_diagnostics(&output.stdout);
-    let in_dependencies: Vec<(&str, &str)> = diagnostics
+    let mut in_dependencies: Vec<(&str, &str)> = diagnostics
         .iter()
         .filter(|(_, _, file)| !file.ends_with("draft.asn"))
         .map(|(_, code, file)| (code.as_str(), file.as_str()))
         .collect();
+    in_dependencies.sort_unstable();
     assert_eq!(
         in_dependencies,
-        [("E110", "draft-ietf-lamps-foo-03#FromDraft")],
+        [
+            ("E110", "draft-ietf-lamps-foo-03#FromDraft"),
+            ("W106", "draft-ietf-lamps-foo-03#FromDraft")
+        ],
         "{diagnostics:?}"
     );
 }

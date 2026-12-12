@@ -625,8 +625,9 @@ fn curation(
 /// The findings of the corpus module `record`, as the corpus build finds them (its syntax errors, then the findings of
 /// the module checked on its own), labelled in the module's text: a module the document imports is checked too.
 ///
-/// Only its errors are reported, whatever the module's source: its warnings and notes are about text the document cannot
-/// change, and would show on every document that imports it (RFC 5912's unused imports on nearly every PKIX module).
+/// Of a published document's module (an RFC, ITU-T, ETSI), only the errors are reported: its warnings and notes are about
+/// text no one can change any more, and would show on every document that imports it (RFC 5912's unused imports on
+/// nearly every PKIX module). An Internet-Draft can still be revised, so all the findings of its modules are reported.
 fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnostic> {
     let corpus = mapper.corpus;
     let Some(module) = corpus.modules().get(record) else {
@@ -634,7 +635,8 @@ fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnos
     };
     let label = glint_corpus::unique_label(corpus, module);
     let note = format!("in `{label}`, a module this document imports");
-    let reported = |severity: Severity| severity == Severity::Error;
+    let draft = module.source.is_draft();
+    let reported = |severity: Severity| draft || severity == Severity::Error;
     crate::decode::with_corpus_module(corpus, record, |analysis, _| {
         let graph = &analysis.graph;
         let mut out = Vec::new();
