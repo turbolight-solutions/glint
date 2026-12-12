@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use glint_corpus::CorpusProvider;
-use glint_diag::{Diagnostic, FileId, Files, Label, LineIndex, Severity};
+use glint_diag::{Diagnostic, FileId, Files, ImportedErrata, Label, LineIndex, Severity};
 use glint_extract::{Block, BlockKind, Extraction, Format, extract};
 use glint_sema::{
     DraftSource, Finding, FragmentSource, Loc, Matched, ModuleId, Options, Origin, SnippetOptions,
@@ -79,6 +79,9 @@ pub struct Report {
     /// the XML gives them on its elements.
     pub markup_findings: Vec<Diagnostic>,
     pub modules: Vec<ModuleSummary>,
+    /// The corpus modules the document imports, directly or through other modules, whose text is not the published
+    /// one: corrected by errata patches or replaced by a `correction` override. In corpus order; not findings.
+    pub imported_errata: Vec<ImportedErrata>,
     /// The build id of the data the check used.
     pub data_build: String,
 }
@@ -362,9 +365,15 @@ pub fn check_extraction(
     for finding in &findings {
         diagnostics.push(to_diagnostic(&mut mapper, &analysis.graph, finding));
     }
-    for record in dependencies(&analysis) {
+    let dependencies = dependencies(&analysis);
+    for &record in &dependencies {
         diagnostics.extend(dependency_diagnostics(&mut mapper, record));
     }
+    let imported_errata = dependencies
+        .iter()
+        .filter_map(|&record| corpus.modules().get(record))
+        .filter_map(|module| curation(corpus, module))
+        .collect();
 
     if options.config.examples.check {
         diagnostics.extend(example_diagnostics(
@@ -406,6 +415,7 @@ pub fn check_extraction(
         diagnostics,
         markup_findings,
         modules,
+        imported_errata,
         data_build: corpus.info().build.clone(),
     }
 }
@@ -588,8 +598,35 @@ fn dependencies(analysis: &glint_sema::Analysis<'_>) -> Vec<usize> {
     records
 }
 
+/// How the text of the corpus module `module` differs from the published one, when it does: the errata patches that
+/// corrected it, or the `correction` override that replaced it. An `extraction` override only repairs layout: `None`.
+fn curation(
+    corpus: &dyn CorpusProvider,
+    module: &glint_corpus::ModuleRecord,
+) -> Option<ImportedErrata> {
+    let correction = match &module.source.kind {
+        glint_corpus::SourceKind::Overridden {
+            tier: glint_corpus::OverrideTier::Correction,
+            errata_ids,
+        } => Some(errata_ids.clone()),
+        _ => None,
+    };
+    if correction.is_none() && module.source.errata.is_empty() {
+        return None;
+    }
+    Some(ImportedErrata {
+        module: glint_corpus::unique_label(corpus, module),
+        document: module.source.document.clone(),
+        errata: module.source.errata.clone(),
+        correction,
+    })
+}
+
 /// The findings of the corpus module `record`, as the corpus build finds them (its syntax errors, then the findings of
 /// the module checked on its own), labelled in the module's text: a module the document imports is checked too.
+///
+/// Only its errors are reported, whatever the module's source: its warnings and notes are about text the document cannot
+/// change, and would show on every document that imports it (RFC 5912's unused imports on nearly every PKIX module).
 fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnostic> {
     let corpus = mapper.corpus;
     let Some(module) = corpus.modules().get(record) else {
@@ -597,6 +634,7 @@ fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnos
     };
     let label = glint_corpus::unique_label(corpus, module);
     let note = format!("in `{label}`, a module this document imports");
+    let reported = |severity: Severity| severity == Severity::Error;
     crate::decode::with_corpus_module(corpus, record, |analysis, _| {
         let graph = &analysis.graph;
         let mut out = Vec::new();
@@ -611,6 +649,10 @@ fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnos
         };
         if let Some(unit) = graph.unit(SourceId(0)) {
             for error in &unit.syntax_errors {
+                let severity = convert_severity(error.severity);
+                if !reported(severity) {
+                    continue;
+                }
                 let loc = Loc {
                     source: SourceId(0),
                     range: error.range,
@@ -618,7 +660,7 @@ fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnos
                 let primary = place(mapper, loc);
                 out.push(
                     Diagnostic::new(error.code, error.message.clone(), primary)
-                        .with_severity(convert_severity(error.severity))
+                        .with_severity(severity)
                         .with_note(note.clone()),
                 );
             }
@@ -626,7 +668,7 @@ fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnos
         for finding in analysis
             .findings
             .iter()
-            .filter(|f| f.primary.source == SourceId(0))
+            .filter(|f| f.primary.source == SourceId(0) && reported(f.severity))
         {
             let primary = place(mapper, finding.primary);
             let mut diagnostic = Diagnostic::new(finding.code, finding.message.clone(), primary)

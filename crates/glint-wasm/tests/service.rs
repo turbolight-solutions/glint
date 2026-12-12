@@ -589,6 +589,65 @@ fn a_document_checked_by_name_carries_its_errata() {
 }
 
 #[test]
+fn a_check_lists_the_errata_of_the_modules_it_imports_apart_from_the_findings() {
+    let mut data = data();
+    data.modules[0].source.errata = vec![1234];
+    let patch = "--- a/rfc1000.txt\n+++ b/rfc1000.txt\n@@ -3 +3 @@\n-  Name ::= BOOLEAN\n+  Name ::= INTEGER\n";
+    data.documents.push(DocumentRecord {
+        id: "rfc1000".to_owned(),
+        body: "rfc".to_owned(),
+        status: None,
+        obsoleted_by: Vec::new(),
+        date: None,
+        text_format: Some("text".to_owned()),
+        errata: vec![AppliedErratum {
+            id: 1234,
+            by: "human".to_owned(),
+            note: "Name is an INTEGER".to_owned(),
+            patch: patch.to_owned(),
+            hunks: vec![HunkLines {
+                start_line: 3,
+                end_line: 3,
+            }],
+            xml: Some(ErratumPatch {
+                patch: "xml side".to_owned(),
+                hunks: Vec::new(),
+            }),
+        }],
+        errata_failure: None,
+    });
+    let mut service = Service::default();
+    service.load_corpus(&data.to_json()).unwrap();
+    let pasted: CheckRequest = serde_json::from_str(
+        r#"{"content": "M DEFINITIONS ::= BEGIN IMPORTS Name FROM Base { 1 3 6 1 4 1 99 1 }; T ::= SEQUENCE { n Name } END"}"#,
+    )
+    .unwrap();
+    let response = json(&service.check(pasted).unwrap());
+    assert_eq!(response["diagnostics"], serde_json::json!([]), "{response}");
+    // The text patch, which a reader sees, not the XML one.
+    assert_eq!(
+        response["imported_errata"],
+        serde_json::json!([{
+            "label": "rfc1000#Base",
+            "module": {"source": "rfc1000", "name": "Base"},
+            "document": "rfc1000",
+            "errata": [{
+                "id": 1234,
+                "by": "human",
+                "note": "Name is an INTEGER",
+                "patch": patch,
+                "hunks": [{"start_line": 3, "end_line": 3}],
+            }],
+        }])
+    );
+
+    let unrelated: CheckRequest =
+        serde_json::from_str(r#"{"content": "M DEFINITIONS ::= BEGIN END"}"#).unwrap();
+    let response = json(&service.check(unrelated).unwrap());
+    assert_eq!(response["imported_errata"], serde_json::json!([]));
+}
+
+#[test]
 fn corpus_queries_answer_like_the_old_api() {
     let service = service();
     let page = json(&service.modules("bas", 0, None));

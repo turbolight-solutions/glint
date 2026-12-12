@@ -236,10 +236,6 @@ M DEFINITIONS ::= BEGIN
 END
 ```
 
-## I105
-
-A corrected version of a corpus module is used. Published modules sometimes contain errors that the RFC Errata process has confirmed, and Glint applies those Verified errata to the RFC before extracting it (`corpus/errata`); others a maintainer has corrected by hand (a `correction` override). The note names the module, the document and the errata. Overrides that only repair text-extraction damage are silent.
-
 ## W106
 
 `IMPORTS` gives no object identifier for a module that has a definitive one (X.680 13.12). Names alone are ambiguous across revisions of a module.

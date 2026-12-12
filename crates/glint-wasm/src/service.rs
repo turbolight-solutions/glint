@@ -14,7 +14,7 @@ use glint_corpus::{
     OidAssignment, ParseStatus, SCHEMA, SyntaxEra, document_title, draft_name, preferred,
     unique_label,
 };
-use glint_diag::{Diagnostic, FileId};
+use glint_diag::{Diagnostic, FileId, ImportedErrata};
 use glint_extract::{
     BlockKind, DeclaredBlock, Format, SectionRef, detect_format, extract, extract_declared,
 };
@@ -345,6 +345,50 @@ impl Service {
             blocks,
             modules,
             diagnostics: report.diagnostics,
+            imported_errata: report
+                .imported_errata
+                .iter()
+                .map(|imported| self.imported_errata_info(imported))
+                .collect(),
+        }
+    }
+
+    /// The errata of an imported module with what the corpus records of each: who decided it, its note, and its patch of
+    /// the text a reader sees (an RFCXML RFC's text patch, not its XML patch).
+    fn imported_errata_info(&self, imported: &ImportedErrata) -> ImportedErrataInfo {
+        let record = self
+            .corpus
+            .documents()
+            .iter()
+            .find(|d| d.id == imported.document);
+        let errata = imported
+            .errata
+            .iter()
+            .map(|&id| {
+                record
+                    .and_then(|r| r.errata.iter().find(|e| e.id == id))
+                    .map_or_else(
+                        || AppliedErratum {
+                            id,
+                            by: String::new(),
+                            note: String::new(),
+                            patch: String::new(),
+                            hunks: Vec::new(),
+                            xml: None,
+                        },
+                        |erratum| AppliedErratum {
+                            xml: None,
+                            ..erratum.clone()
+                        },
+                    )
+            })
+            .collect();
+        ImportedErrataInfo {
+            label: imported.module.clone(),
+            module: ModuleRef::from_label(&imported.module),
+            document: imported.document.clone(),
+            errata,
+            correction: imported.correction.clone(),
         }
     }
 
@@ -682,6 +726,28 @@ pub struct CheckResponse {
     blocks: Vec<BlockInfo>,
     modules: Vec<ModuleInfo>,
     diagnostics: Vec<Diagnostic>,
+    /// The corpus modules the document imports, directly or through other modules, whose text is not the published one:
+    /// corrected by errata patches, or replaced by a `correction` override. Not findings: the page lists them with the
+    /// errata applied.
+    imported_errata: Vec<ImportedErrataInfo>,
+}
+
+/// A corpus module the document imports whose text errata or a `correction` override changed.
+#[derive(Serialize)]
+struct ImportedErrataInfo {
+    /// `rfc5912#PKIX1Explicit-2009`.
+    label: String,
+    /// The module, to open it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    module: Option<ModuleRef>,
+    /// The document it is published in: `rfc5912`.
+    document: String,
+    /// The errata whose patches corrected it, in the order they were applied. An erratum the corpus has no record of
+    /// has only its `id`, and empty `by`, `note` and `patch`.
+    errata: Vec<AppliedErratum>,
+    /// For a module replaced by a `correction` override: the errata it cites, possibly none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    correction: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]

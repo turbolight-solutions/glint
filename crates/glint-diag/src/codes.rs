@@ -221,12 +221,6 @@ const CODES: &[CodeInfo] = &[
         basis: "policy",
     },
     CodeInfo {
-        code: "I105",
-        severity: Severity::Info,
-        title: "Using a curated version of a corpus module",
-        basis: "policy",
-    },
-    CodeInfo {
         code: "E001",
         severity: Severity::Error,
         title: "Syntax error",

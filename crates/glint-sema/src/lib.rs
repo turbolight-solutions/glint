@@ -52,7 +52,7 @@ pub struct Options {
     pub placeholders: Vec<String>,
     /// Compare the draft's OIDs with the corpus (W140). Off when the checked module is itself from the corpus.
     pub oid_collisions: bool,
-    /// Report `I103` and `I105` notes about how imports were resolved.
+    /// Report `I103` and `I109` notes about how imports were resolved.
     pub resolution_notes: bool,
     /// The document the checked modules are published in, when checking a corpus module: imports prefer modules of
     /// the same document.
