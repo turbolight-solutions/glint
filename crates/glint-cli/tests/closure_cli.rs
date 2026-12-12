@@ -12,6 +12,10 @@ use glint_corpus::{
     CorpusData, CorpusInfo, Exports, ModuleRecord, ModuleSource, ParseStatus, SourceKind, SyntaxEra,
 };
 
+/// The build of the test corpus, dated in the future so that it is never stale: data more than 30 days old makes every
+/// command warn on stderr, which a test that expects a quiet run would start failing on a month after it was written.
+const BUILD: &str = "2999-01-01.0123abcd";
+
 fn glint() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_glint"));
     command.env_remove("GLINT_CORPUS");
@@ -61,7 +65,7 @@ fn corpus_of(dir: &Path, rfc: u32, text: &str) -> PathBuf {
     };
     let data = CorpusData {
         info: CorpusInfo {
-            build: "2026-11-08.0123abcd".to_owned(),
+            build: BUILD.to_owned(),
             notices: Vec::new(),
         },
         modules: vec![record],
