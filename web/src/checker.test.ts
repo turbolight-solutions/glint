@@ -51,6 +51,14 @@ function mount(): HTMLElement {
   return document.getElementById("root") as HTMLElement;
 }
 
+/**
+ * Turns Auto-check off, for a test that edits the text but is not about checking it: the check an edit schedules runs
+ * 500 ms later, after the test has ended, and would call the backend of whichever test is running by then.
+ */
+function withoutAutoCheck(root: HTMLElement): void {
+  (root.querySelector("#opt-auto") as HTMLInputElement).checked = false;
+}
+
 function checkButton(root: HTMLElement): HTMLButtonElement | undefined {
   return [...root.querySelectorAll("button")].find((b) => b.textContent === "Check");
 }
@@ -533,6 +541,7 @@ describe("applied errata", () => {
 
   it("stops jumping once the text is edited", async () => {
     const root = await openRfc(withErrata({}));
+    withoutAutoCheck(root);
     const view = mainView(root);
     view.dispatch({ changes: { from: 0, insert: "zero\n" } });
     view.dispatch({ selection: { anchor: 2 } });
@@ -746,6 +755,7 @@ describe("the two views of an RFC from RFCXML", () => {
     expect(status()).not.toContain("edited text");
     // The edited text is checked as pasted text: the answer names no other view.
     answerWith({ ...RESPONSE, diagnostics: [], document: { name: "rfc1000", format: "text" } });
+    withoutAutoCheck(root);
     mainView(root).dispatch({ changes: { from: 0, insert: "zero\n" } });
     checkButton(root)?.click();
     await vi.waitFor(() => expect(status()).toContain("ASN.1 found by reading the edited text, not from the RFCXML marking"));
