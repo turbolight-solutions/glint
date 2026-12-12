@@ -538,6 +538,173 @@ END",
 }
 
 #[test]
+fn only_the_errors_of_an_imported_rfc_module_are_reported_but_all_the_findings_of_a_draft_module() {
+    let dir = scratch("dependency-errors");
+    // `FromRfc` and `FromDraft` each import from `Base` without its OID (W106), and `FromDraft` refers to a type it does
+    // not define (E110): the RFC's warning is not reported, since the RFC cannot change, but the draft's findings are.
+    let importer = |name: &str, oid: &str, extra: &str| {
+        format!(
+            "{name} {{ {oid} }} DEFINITIONS ::= BEGIN
+  IMPORTS Inner FROM Base;
+  {name}Type ::= SEQUENCE {{ inner Inner }}
+{extra}END"
+        )
+    };
+    let mut from_draft = record(
+        "FromDraft",
+        0,
+        "1.3.6.1.4.1.99.23",
+        &importer(
+            "FromDraft",
+            "1 3 6 1 4 1 99 23",
+            "  Broken ::= SEQUENCE { missing Undefined }\n",
+        ),
+    );
+    from_draft.source = ModuleSource::draft(
+        "draft-ietf-lamps-foo-03",
+        "2026-01-01",
+        None,
+        SourceKind::Extracted,
+    );
+    from_draft.rfc_status = None;
+    let data = CorpusData {
+        info: CorpusInfo {
+            build: BUILD.to_owned(),
+            notices: Vec::new(),
+        },
+        modules: vec![
+            record(
+                "Base",
+                1101,
+                "1.3.6.1.4.1.99.21",
+                "Base { 1 3 6 1 4 1 99 21 } DEFINITIONS ::= BEGIN
+  Inner ::= INTEGER
+END",
+            ),
+            record(
+                "FromRfc",
+                1102,
+                "1.3.6.1.4.1.99.22",
+                &importer("FromRfc", "1 3 6 1 4 1 99 22", ""),
+            ),
+            from_draft,
+        ],
+        ..CorpusData::default()
+    };
+    let corpus = dir.join("corpus.json");
+    std::fs::write(&corpus, data.to_json()).unwrap();
+    let file = dir.join("draft.asn");
+    std::fs::write(
+        &file,
+        "Draft DEFINITIONS ::= BEGIN
+  IMPORTS FromRfcType FROM FromRfc { 1 3 6 1 4 1 99 22 }
+    FromDraftType FROM FromDraft { 1 3 6 1 4 1 99 23 };
+  T ::= SEQUENCE { a FromRfcType, b FromDraftType }
+END",
+    )
+    .unwrap();
+    let output = glint()
+        .args(["check", "--format", "json", "--corpus"])
+        .arg(&corpus)
+        .arg(&file)
+        .output()
+        .unwrap();
+    let diagnostics = json_diagnostics(&output.stdout);
+    let mut in_dependencies: Vec<(&str, &str)> = diagnostics
+        .iter()
+        .filter(|(_, _, file)| !file.ends_with("draft.asn"))
+        .map(|(_, code, file)| (code.as_str(), file.as_str()))
+        .collect();
+    in_dependencies.sort_unstable();
+    assert_eq!(
+        in_dependencies,
+        [
+            ("E110", "draft-ietf-lamps-foo-03#FromDraft"),
+            ("W106", "draft-ietf-lamps-foo-03#FromDraft")
+        ],
+        "{diagnostics:?}"
+    );
+}
+
+/// A corpus of `Base` (RFC 1201) corrected by erratum 4244, and `Direct` (RFC 1202), which imports it.
+fn errata_corpus(dir: &std::path::Path) -> PathBuf {
+    let mut base = record(
+        "Base",
+        1201,
+        "1.3.6.1.4.1.99.31",
+        "Base { 1 3 6 1 4 1 99 31 } DEFINITIONS ::= BEGIN
+  Inner ::= INTEGER
+END",
+    );
+    base.source.errata = vec![4244];
+    let data = CorpusData {
+        info: CorpusInfo {
+            build: BUILD.to_owned(),
+            notices: Vec::new(),
+        },
+        modules: vec![
+            base,
+            record(
+                "Direct",
+                1202,
+                "1.3.6.1.4.1.99.32",
+                "Direct { 1 3 6 1 4 1 99 32 } DEFINITIONS ::= BEGIN
+  IMPORTS Inner FROM Base { 1 3 6 1 4 1 99 31 };
+  Outer ::= SEQUENCE { inner Inner }
+END",
+            ),
+        ],
+        ..CorpusData::default()
+    };
+    let path = dir.join("corpus.json");
+    std::fs::write(&path, data.to_json()).unwrap();
+    path
+}
+
+#[test]
+fn the_errata_of_imported_modules_are_listed_apart_from_the_findings() {
+    let dir = scratch("imported-errata");
+    let corpus = errata_corpus(&dir);
+    let file = dir.join("draft.asn");
+    std::fs::write(
+        &file,
+        "Draft DEFINITIONS ::= BEGIN
+  IMPORTS Outer FROM Direct { 1 3 6 1 4 1 99 32 };
+  T ::= SEQUENCE { outer Outer }
+END",
+    )
+    .unwrap();
+    let json = glint()
+        .args(["check", "--format", "json", "--corpus"])
+        .arg(&corpus)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(json.status.code(), Some(0));
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["diagnostics"], serde_json::json!([]), "{value}");
+    // `Base` is imported through `Direct`.
+    assert_eq!(
+        value["imported_errata"],
+        serde_json::json!([{"module": "rfc1201#Base", "document": "rfc1201", "errata": [4244]}])
+    );
+    let human = glint()
+        .args(["check", "--corpus"])
+        .arg(&corpus)
+        .arg(&file)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(human.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "imported modules corrected by errata:\n  rfc1201#Base: erratum 4244 \
+             (https://www.rfc-editor.org/errata/rfc1201)\n"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn the_files_of_one_run_resolve_against_each_other() {
     let dir = scratch("set");
     let corpus = corpus_file(&dir);

@@ -3,7 +3,7 @@ use std::io::Write;
 use ariadne::{Color, Config, IndexType, Label as AriadneLabel, Report, ReportKind};
 use serde::Serialize;
 
-use crate::{Diagnostic, FileId, LineIndex, Severity};
+use crate::{Diagnostic, FileId, ImportedErrata, LineIndex, Severity};
 
 const JSON_SCHEMA_VERSION: u32 = 2;
 
@@ -157,6 +157,9 @@ struct JsonReport<'a> {
     /// documents that labels point into (`rfc5280#PKIX1Explicit88`).
     files: Vec<&'a str>,
     diagnostics: &'a [Diagnostic],
+    /// The corpus modules the document imports whose text errata or a `correction` override changed. Not findings.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    imported_errata: &'a [ImportedErrata],
 }
 
 /// The code and data that produced a result; every rendering names both.
@@ -178,16 +181,63 @@ impl Versions<'_> {
     }
 }
 
-/// Renders diagnostics as JSON with `schema_version`, `glint_version` and `data_build` fields.
-pub fn render_json(diagnostics: &[Diagnostic], files: &Files, versions: Versions<'_>) -> String {
+/// Renders diagnostics as JSON with `schema_version`, `glint_version` and `data_build` fields, and the errata of the
+/// imported modules, when there are any, as `imported_errata`.
+pub fn render_json(
+    diagnostics: &[Diagnostic],
+    files: &Files,
+    imported_errata: &[ImportedErrata],
+    versions: Versions<'_>,
+) -> String {
     let report = JsonReport {
         schema_version: JSON_SCHEMA_VERSION,
         glint_version: versions.glint,
         data_build: versions.data,
         files: files.iter().map(|(_, name)| name).collect(),
         diagnostics,
+        imported_errata,
     };
     serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_owned())
+}
+
+/// The errata of the modules a document imports, for a terminal: a heading and one line per module, or nothing.
+///
+/// ```text
+/// imported modules corrected by errata:
+///   rfc5912#PKIX1Explicit-2009: erratum 4244 (https://www.rfc-editor.org/errata/rfc5912)
+/// ```
+pub fn render_imported_errata(imported_errata: &[ImportedErrata]) -> String {
+    if imported_errata.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("imported modules corrected by errata:\n");
+    for imported in imported_errata {
+        let mut parts = Vec::new();
+        if !imported.errata.is_empty() {
+            let ids: Vec<String> = imported.errata.iter().map(u32::to_string).collect();
+            let noun = if ids.len() == 1 { "erratum" } else { "errata" };
+            parts.push(format!("{noun} {}", ids.join(", ")));
+        }
+        if let Some(cited) = &imported.correction {
+            parts.push(if cited.is_empty() {
+                "correction override".to_owned()
+            } else {
+                format!("correction override (errata {})", cited.join(", "))
+            });
+        }
+        let link = imported
+            .document
+            .strip_prefix("rfc")
+            .filter(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+            .map(|number| format!(" (https://www.rfc-editor.org/errata/rfc{number})"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  {}: {}{link}\n",
+            imported.module,
+            parts.join("; ")
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -220,6 +270,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&render_json(
             &diagnostics,
             &files,
+            &[],
             Versions {
                 glint: "1.2.3",
                 data: Some("2026-11-05.0123abcd"),
@@ -236,6 +287,57 @@ mod tests {
         assert_eq!(
             value["diagnostics"][0]["primary"]["line_col"],
             serde_json::json!([1, 29])
+        );
+    }
+
+    fn imported() -> Vec<ImportedErrata> {
+        vec![
+            ImportedErrata {
+                module: "rfc5912#PKIX1Explicit-2009".to_owned(),
+                document: "rfc5912".to_owned(),
+                errata: vec![4244],
+                correction: None,
+            },
+            ImportedErrata {
+                module: "X.509#AuthenticationFramework".to_owned(),
+                document: "X.509".to_owned(),
+                errata: Vec::new(),
+                correction: Some(vec!["1234".to_owned()]),
+            },
+        ]
+    }
+
+    #[test]
+    fn json_output_lists_the_errata_of_imported_modules_apart_from_the_diagnostics() {
+        let (files, diagnostics) = sample();
+        let versions = Versions {
+            glint: "1.2.3",
+            data: None,
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json(&diagnostics, &files, &imported(), versions))
+                .unwrap();
+        assert_eq!(
+            value["imported_errata"],
+            serde_json::json!([
+                {"module": "rfc5912#PKIX1Explicit-2009", "document": "rfc5912", "errata": [4244]},
+                {"module": "X.509#AuthenticationFramework", "document": "X.509", "correction": ["1234"]},
+            ])
+        );
+        assert_eq!(value["diagnostics"].as_array().unwrap().len(), 1);
+        let none: serde_json::Value =
+            serde_json::from_str(&render_json(&diagnostics, &files, &[], versions)).unwrap();
+        assert!(none.get("imported_errata").is_none(), "{none}");
+    }
+
+    #[test]
+    fn imported_errata_render_one_line_per_module() {
+        assert_eq!(render_imported_errata(&[]), "");
+        assert_eq!(
+            render_imported_errata(&imported()),
+            "imported modules corrected by errata:\n  rfc5912#PKIX1Explicit-2009: erratum 4244 \
+             (https://www.rfc-editor.org/errata/rfc5912)\n  X.509#AuthenticationFramework: correction override \
+             (errata 1234)\n"
         );
     }
 

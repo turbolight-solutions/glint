@@ -2,7 +2,7 @@
 
 Verified RFC errata that correct ASN.1, in modules or inline, applied to the RFCs before `corpus-build` extracts
 them (`--errata-dir corpus/errata`). The corrected modules name the errata that changed them (`source.errata` in
-`corpus.json`, `I105` when a check uses one), and `report.md` lists the errata applied per RFC.
+`corpus.json`; a check lists those of the modules it imports), and `report.md` lists the errata applied per RFC.
 
 - `ledger.tsv`: one row per triaged erratum, sorted by (`rfc`, `errata_id`): `rfc`, `errata_id`, `decision`
   (`patched`, `not-applicable`, `superseded`, `needs-human`), `by` (`claude`, `human`), `fingerprint` (of the

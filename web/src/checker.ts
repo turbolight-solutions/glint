@@ -10,6 +10,7 @@ import {
   type ErrataFailure,
   type FormatName,
   type HunkLines,
+  type ImportedErrata,
   type Label,
   type MarkupFindings,
   type ModuleInfo,
@@ -809,8 +810,11 @@ export function createChecker(root: HTMLElement): CheckerView {
     return `lines ${lines.start_line}–${lines.end_line}`;
   }
 
-  /** The diff of one erratum, its hunk headers replaced by the lines each hunk is at in the editor. */
-  function errataDiff(tab: Tab, erratum: AppliedErratum): HTMLElement {
+  /**
+   * The diff of one erratum, its hunk headers replaced by the lines each hunk is at in the editor. Without a tab (an
+   * imported module's erratum, a patch of another document's text) the hunks are not in the editor: they do not jump.
+   */
+  function errataDiff(tab: Tab | null, erratum: AppliedErratum): HTMLElement {
     const diff = h("div", { class: "errata-diff font-monospace small" });
     let hunk = -1;
     let jump: ((event: Event) => void) | null = null;
@@ -820,7 +824,7 @@ export function createChecker(root: HTMLElement): CheckerView {
       if (line.startsWith("@@")) {
         hunk++;
         const lines = erratum.hunks[hunk];
-        jump = lines && errataJumpable(tab) ? jumpToLines(tab, lines) : null;
+        jump = tab && lines && errataJumpable(tab) ? jumpToLines(tab, lines) : null;
         const label = lines ? linesLabel(lines) : line;
         append(diff, [
           jump
@@ -850,9 +854,62 @@ export function createChecker(root: HTMLElement): CheckerView {
     };
   }
 
+  /** An erratum's link, who decided it and its note. */
+  function erratumHeading(erratum: AppliedErratum): HTMLElement[] {
+    return [
+      h(
+        "div",
+        { class: "d-flex flex-wrap gap-2 align-items-baseline" },
+        h(
+          "a",
+          { class: "fw-semibold", href: `https://www.rfc-editor.org/errata/eid${erratum.id}`, target: "_blank", rel: "noopener" },
+          `Erratum ${erratum.id}`,
+        ),
+        erratum.by ? h("span", { class: "small text-secondary" }, `applied, decided by ${erratum.by}`) : null,
+      ),
+      ...(erratum.note ? [h("div", { class: "small mb-1" }, erratum.note)] : []),
+    ];
+  }
+
+  /** The errata of a module the document imports, each with its patch of that module's document, folded. */
+  function importedErrataItem(imported: ImportedErrata): HTMLElement {
+    const module = imported.module;
+    const name = module
+      ? h("a", { class: "fw-semibold font-monospace", href: moduleHash(module.source, module.name, module.oid) }, imported.label)
+      : h("span", { class: "fw-semibold font-monospace" }, imported.label);
+    const correction = imported.correction
+      ? h(
+          "div",
+          { class: "small text-secondary" },
+          imported.correction.length > 0
+            ? `Replaced by a correction override (errata ${imported.correction.join(", ")})`
+            : "Replaced by a correction override",
+        )
+      : null;
+    return h(
+      "div",
+      { class: "list-group-item imported-errata" },
+      h("div", { class: "mb-1" }, name),
+      correction,
+      ...imported.errata.map((erratum) =>
+        h(
+          "div",
+          { class: "erratum ms-2 mb-1" },
+          ...erratumHeading(erratum),
+          erratum.patch
+            ? h("details", {}, h("summary", { class: "small text-secondary" }, `Patch of ${imported.document}`), errataDiff(null, erratum))
+            : null,
+        ),
+      ),
+    );
+  }
+
   function renderErrata(tab: Tab): void {
     const errata = tab.errata;
-    const count = errata?.applied.length ?? 0;
+    const own = errata?.applied ?? [];
+    const imported = tab.result?.response.imported_errata ?? [];
+    const importedCount = imported.reduce((n, m) => n + Math.max(m.errata.length, m.correction ? 1 : 0), 0);
+    const count = own.length + importedCount;
     errataBadge.textContent = String(count);
     errataBadge.className = `badge text-bg-secondary ms-1${count === 0 ? " d-none" : ""}`;
     const failure = errata?.failure
@@ -862,39 +919,38 @@ export function createChecker(root: HTMLElement): CheckerView {
           `The errata of this RFC could not be applied (erratum ${errata.failure.errata_id}: ${errata.failure.reason}). The text is the published one.`,
         )
       : null;
-    if (!errata || count === 0) {
+    if (count === 0) {
       replace(errataPane, failure, h("div", { class: "p-3 text-secondary" }, "No errata applied."));
       return;
     }
-    replace(
-      errataPane,
-      failure,
-      errataJumpable(tab)
-        ? null
-        : h("div", { class: "px-3 pt-2 small text-secondary" }, "The text was changed after it was opened, so the lines below may no longer match; open the document again to jump to them."),
-      h(
-        "div",
-        { class: "list-group list-group-flush" },
-        ...errata.applied.map((erratum) =>
-          h(
-            "div",
-            { class: "list-group-item erratum" },
+    const ownSection =
+      own.length > 0
+        ? [
+            errataJumpable(tab)
+              ? null
+              : h("div", { class: "px-3 pt-2 small text-secondary" }, "The text was changed after it was opened, so the lines below may no longer match; open the document again to jump to them."),
             h(
               "div",
-              { class: "d-flex flex-wrap gap-2 align-items-baseline" },
-              h(
-                "a",
-                { class: "fw-semibold", href: `https://www.rfc-editor.org/errata/eid${erratum.id}`, target: "_blank", rel: "noopener" },
-                `Erratum ${erratum.id}`,
-              ),
-              h("span", { class: "small text-secondary" }, `applied, decided by ${erratum.by}`),
+              { class: "list-group list-group-flush" },
+              ...own.map((erratum) => h("div", { class: "list-group-item erratum" }, ...erratumHeading(erratum), errataDiff(tab, erratum))),
             ),
-            erratum.note ? h("div", { class: "small mb-1" }, erratum.note) : null,
-            errataDiff(tab, erratum),
-          ),
-        ),
-      ),
-    );
+          ]
+        : errata
+          ? [h("div", { class: "p-3 pb-0 text-secondary" }, "No errata applied to this document.")]
+          : [];
+    const importedSection =
+      imported.length > 0
+        ? [
+            h("h6", { class: "px-3 pt-3 mb-1" }, "In imported modules"),
+            h(
+              "div",
+              { class: "px-3 small text-secondary" },
+              "The modules this document imports, directly or through other modules, are checked as corrected.",
+            ),
+            h("div", { class: "list-group list-group-flush" }, ...imported.map(importedErrataItem)),
+          ]
+        : [];
+    replace(errataPane, failure, ...ownSection, ...importedSection);
   }
 
   function tabButton(id: string, label: string, active: boolean, extra?: Node): HTMLElement {

@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use clap::{Args as ClapArgs, ValueEnum};
 use glint_check::{CheckOptions, Config, DocumentRef, OtherDocument, Report, check_document};
 use glint_corpus::CorpusProvider;
-use glint_diag::{SarifInput, Severity, Versions, render_human, render_json, render_sarif};
+use glint_diag::{
+    SarifInput, Severity, Versions, render_human, render_imported_errata, render_json, render_sarif,
+};
 use glint_extract::{Format, detect_format};
 
 use crate::common::{
@@ -132,13 +134,19 @@ pub fn run(args: &Args) -> ExitCode {
                     &report.files,
                     args.color.enabled_for_stderr(),
                 );
-                write!(std::io::stderr(), "{rendered}")
+                let errata = render_imported_errata(&report.imported_errata);
+                write!(std::io::stderr(), "{rendered}{errata}")
             }
             OutputFormat::Json => {
                 writeln!(
                     std::io::stdout(),
                     "{}",
-                    render_json(&report.diagnostics, &report.files, versions)
+                    render_json(
+                        &report.diagnostics,
+                        &report.files,
+                        &report.imported_errata,
+                        versions
+                    )
                 )
             }
             OutputFormat::Sarif => Ok(()),
@@ -165,6 +173,7 @@ pub fn run(args: &Args) -> ExitCode {
             .map(|report| SarifInput {
                 diagnostics: &report.diagnostics,
                 files: &report.files,
+                imported_errata: &report.imported_errata,
             })
             .collect();
         let rendered = render_sarif(&sarif_inputs, versions);

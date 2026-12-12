@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.10"
+version = "0.0.11"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/turbolight-solutions/glint"
@@ -49,8 +49,8 @@ rowan = "0.16.1"
 sha2 = "0.11.1"
 etcetera = "0.11.0"
 flate2 = "1.1.10"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 serde-sarif = "0.8.0"
 similar = "2.7.0"
 strum = { version = "0.28.0", features = ["derive"] }

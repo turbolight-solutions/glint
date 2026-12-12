@@ -43,11 +43,20 @@ const RESPONSE: CheckResponse = {
       help: null,
     },
   ],
+  imported_errata: [],
 };
 
 function mount(): HTMLElement {
   document.body.innerHTML = '<section id="root"></section>';
   return document.getElementById("root") as HTMLElement;
+}
+
+/**
+ * Turns Auto-check off, for a test that edits the text but is not about checking it: the check an edit schedules runs
+ * 500 ms later, after the test has ended, and would call the backend of whichever test is running by then.
+ */
+function withoutAutoCheck(root: HTMLElement): void {
+  (root.querySelector("#opt-auto") as HTMLInputElement).checked = false;
 }
 
 function checkButton(root: HTMLElement): HTMLButtonElement | undefined {
@@ -532,6 +541,7 @@ describe("applied errata", () => {
 
   it("stops jumping once the text is edited", async () => {
     const root = await openRfc(withErrata({}));
+    withoutAutoCheck(root);
     const view = mainView(root);
     view.dispatch({ changes: { from: 0, insert: "zero\n" } });
     view.dispatch({ selection: { anchor: 2 } });
@@ -549,6 +559,56 @@ describe("applied errata", () => {
     const failed = await openRfc(withErrata({ errata: [], errata_failure: { errata_id: 9, reason: "hunk 1: not in the text" } }));
     expect(pane(failed).textContent).toContain("could not be applied (erratum 9: hunk 1: not in the text)");
     expect(pane(failed).textContent).toContain("No errata applied.");
+  });
+
+  const IMPORTED = [
+    {
+      label: "rfc5912#PKIX1Explicit-2009",
+      module: { source: "rfc5912", name: "PKIX1Explicit-2009" },
+      document: "rfc5912",
+      errata: [
+        {
+          id: 4244,
+          by: "human",
+          note: "Fix the OID",
+          patch: "--- a/rfc5912.txt\n+++ b/rfc5912.txt\n@@ -2 +2 @@\n-old\n+new\n",
+          hunks: [{ start_line: 2, end_line: 2 }],
+        },
+      ],
+    },
+  ];
+
+  it("lists the errata of the modules pasted text imports, with their patches folded and not jumping", async () => {
+    answerWith({ ...RESPONSE, diagnostics: [], imported_errata: IMPORTED });
+    const root = mount();
+    createChecker(root);
+    checkButton(root)?.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("No findings."));
+    expect(badge(root).textContent).toBe("1");
+    expect(pane(root).textContent).toContain("In imported modules");
+    expect(pane(root).textContent).not.toContain("No errata applied");
+    const module = pane(root).querySelector<HTMLAnchorElement>(".imported-errata a.font-monospace");
+    expect(module?.textContent).toBe("rfc5912#PKIX1Explicit-2009");
+    expect(module?.getAttribute("href")).toContain("PKIX1Explicit-2009");
+    expect(pane(root).querySelector('a[href="https://www.rfc-editor.org/errata/eid4244"]')?.textContent).toBe("Erratum 4244");
+    expect(pane(root).textContent).toContain("Fix the OID");
+    expect(pane(root).querySelector(".imported-errata details summary")?.textContent).toBe("Patch of rfc5912");
+    expect(pane(root).querySelector(".imported-errata .diff-add")?.textContent).toBe("+new");
+    // The lines are of RFC 5912's text, not the editor's.
+    expect(pane(root).querySelector(".imported-errata a.errata-hunk")).toBeNull();
+    expect(pane(root).querySelector(".imported-errata .errata-hunk")?.textContent).toBe("line 2");
+  });
+
+  it("shows a document's own errata and those of its imports apart", async () => {
+    const root = await openRfc({ ...withErrata({}), imported_errata: IMPORTED });
+    expect(badge(root).textContent).toBe("3");
+    const own = [...pane(root).querySelectorAll(".list-group > .erratum a.fw-semibold")].map((a) => a.textContent);
+    expect(own).toEqual(["Erratum 7", "Erratum 9"]);
+    expect(pane(root).querySelectorAll(".imported-errata")).toHaveLength(1);
+
+    const none = await openRfc({ ...withErrata({ errata: [] }), imported_errata: IMPORTED });
+    expect(pane(none).textContent).toContain("No errata applied to this document.");
+    expect(pane(none).textContent).toContain("In imported modules");
   });
 
   it("shows no errata for pasted text", async () => {
@@ -695,6 +755,7 @@ describe("the two views of an RFC from RFCXML", () => {
     expect(status()).not.toContain("edited text");
     // The edited text is checked as pasted text: the answer names no other view.
     answerWith({ ...RESPONSE, diagnostics: [], document: { name: "rfc1000", format: "text" } });
+    withoutAutoCheck(root);
     mainView(root).dispatch({ changes: { from: 0, insert: "zero\n" } });
     checkButton(root)?.click();
     await vi.waitFor(() => expect(status()).toContain("ASN.1 found by reading the edited text, not from the RFCXML marking"));

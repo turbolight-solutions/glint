@@ -13,7 +13,7 @@ use serde::Serialize;
 pub use codes::{CodeInfo, all_codes, code_info};
 pub use explain::{Example, examples, explain, explained_codes};
 pub use line_index::LineIndex;
-pub use render::{Files, Versions, render_human, render_json};
+pub use render::{Files, Versions, render_human, render_imported_errata, render_json};
 pub use sarif::{SarifInput, render_sarif};
 
 /// Identifies a file in a [`Files`] set: the draft, or a corpus module.
@@ -62,6 +62,23 @@ impl Label {
         self.section = Some(section.into());
         self
     }
+}
+
+/// A corpus module that a checked document imports, directly or through other modules, whose text is not the one
+/// published: corrected by Verified errata patches (`corpus/errata`), or replaced by a `correction` override. Not a
+/// finding: front ends list these beside the diagnostics, as the errata applied to the modules the check used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImportedErrata {
+    /// The module, as files name corpus modules: `rfc5912#PKIX1Explicit-2009`.
+    pub module: String,
+    /// The document the module is published in: `rfc5912`, `X.509`.
+    pub document: String,
+    /// The Verified errata whose patches corrected the module, in the order they were applied.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errata: Vec<u32>,
+    /// For a module replaced by a `correction` override: the errata the override cites, possibly none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correction: Option<Vec<String>>,
 }
 
 /// One finding. Every renderer prints exactly this.

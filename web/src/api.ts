@@ -101,6 +101,26 @@ export interface AppliedErratum {
   hunks: HunkLines[];
 }
 
+/**
+ * A corpus module the checked document imports, directly or through other modules, whose text is not the published one:
+ * corrected by errata patches, or replaced by a `correction` override.
+ */
+export interface ImportedErrata {
+  /** `rfc5912#PKIX1Explicit-2009`. */
+  label: string;
+  /** The module, to open it. */
+  module?: ModuleRef;
+  /** The document it is published in: `rfc5912`. */
+  document: string;
+  /**
+   * The errata whose patches corrected it, in the order they were applied. The patch is of that document's text, not
+   * the checked one's. An erratum the corpus has no record of has only its `id`, and empty `by`, `note` and `patch`.
+   */
+  errata: AppliedErratum[];
+  /** For a module replaced by a `correction` override: the errata it cites, possibly none. */
+  correction?: string[];
+}
+
 /** Why an RFC's errata were not applied: its text is the published one. */
 export interface ErrataFailure {
   errata_id: number;
@@ -147,6 +167,8 @@ export interface CheckResponse {
   blocks: BlockInfo[];
   modules: ModuleInfo[];
   diagnostics: Diagnostic[];
+  /** The imported modules that errata or a `correction` override changed. Not findings: listed with the errata. */
+  imported_errata: ImportedErrata[];
 }
 
 export interface ModuleListItem {

@@ -8,7 +8,9 @@ use serde_sarif::sarif::{
     Sarif, Tool, ToolComponent,
 };
 
-use crate::{Diagnostic, FileId, Files, Label, Severity, Versions, code_info, explain};
+use crate::{
+    Diagnostic, FileId, Files, ImportedErrata, Label, Severity, Versions, code_info, explain,
+};
 
 const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 const INFORMATION_URI: &str = "https://github.com/turbolight-solutions/glint";
@@ -20,6 +22,9 @@ const RULES_URI: &str =
 pub struct SarifInput<'a> {
     pub diagnostics: &'a [Diagnostic],
     pub files: &'a Files,
+    /// The corpus modules the document imports whose text errata or a `correction` override changed. Not results: the
+    /// run lists them, once each over every document, in its `glintImportedErrata` property.
+    pub imported_errata: &'a [ImportedErrata],
 }
 
 fn level(severity: Severity) -> ResultLevel {
@@ -222,12 +227,26 @@ pub fn render_sarif(inputs: &[SarifInput<'_>], versions: Versions<'_>) -> String
         .build();
     run.column_kind = Some(serde_json::Value::String("unicodeCodePoints".to_owned()));
     run.results = Some(results);
+    let mut properties = PropertyBag::builder().build();
     if let Some(data) = versions.data {
-        let mut properties = PropertyBag::builder().build();
         properties.additional_properties.insert(
             "glintDataBuild".to_owned(),
             serde_json::Value::String(data.to_owned()),
         );
+    }
+    let mut imported: Vec<&ImportedErrata> = Vec::new();
+    for entry in inputs.iter().flat_map(|input| input.imported_errata) {
+        if !imported.contains(&entry) {
+            imported.push(entry);
+        }
+    }
+    if !imported.is_empty() {
+        properties.additional_properties.insert(
+            "glintImportedErrata".to_owned(),
+            serde_json::to_value(&imported).unwrap_or_default(),
+        );
+    }
+    if !properties.additional_properties.is_empty() {
         run.properties = Some(properties);
     }
     let mut sarif = Sarif::builder()
@@ -254,6 +273,7 @@ mod tests {
         let input = SarifInput {
             diagnostics: &diagnostics,
             files: &files,
+            imported_errata: &[],
         };
         serde_json::from_str(&render_sarif(
             &[input],
@@ -323,6 +343,7 @@ mod tests {
         let input = SarifInput {
             diagnostics: &[],
             files: &files,
+            imported_errata: &[],
         };
         let sarif: serde_json::Value = serde_json::from_str(&render_sarif(
             &[input],
@@ -332,6 +353,38 @@ mod tests {
             },
         ))
         .unwrap();
+        assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
+        assert!(sarif["runs"][0].get("properties").is_none(), "{sarif}");
+    }
+
+    #[test]
+    fn the_run_lists_the_errata_of_imported_modules_once() {
+        let files = Files::new();
+        let imported = [ImportedErrata {
+            module: "rfc5912#PKIX1Explicit-2009".to_owned(),
+            document: "rfc5912".to_owned(),
+            errata: vec![4244],
+            correction: None,
+        }];
+        let input = || SarifInput {
+            diagnostics: &[],
+            files: &files,
+            imported_errata: &imported,
+        };
+        let sarif: serde_json::Value = serde_json::from_str(&render_sarif(
+            &[input(), input()],
+            Versions {
+                glint: "0",
+                data: None,
+            },
+        ))
+        .unwrap();
+        assert_eq!(
+            sarif["runs"][0]["properties"]["glintImportedErrata"],
+            serde_json::json!([
+                {"module": "rfc5912#PKIX1Explicit-2009", "document": "rfc5912", "errata": [4244]}
+            ])
+        );
         assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
     }
 }

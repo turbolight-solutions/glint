@@ -1,8 +1,8 @@
-//! Import checks: W100, E101, W102, I103, E104, I105, W106, E107, I109, E116 (X.680 13.7-13.16).
+//! Import checks: W100, E101, W102, I103, E104, W106, E107, I109, E116 (X.680 13.7-13.16).
 
 use std::collections::HashSet;
 
-use glint_corpus::{IanaVerdict, ModuleRecord, Oid, SourceKind, iana_conflict, iana_verdict};
+use glint_corpus::{IanaVerdict, ModuleRecord, Oid, iana_conflict, iana_verdict};
 
 use super::Ctx;
 use crate::finding::{Finding, Loc};
@@ -14,7 +14,6 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
     let mut seen_names: HashSet<&str> = HashSet::new();
     let mut seen_oids = Vec::new();
     let mut opaque_reported: HashSet<&str> = HashSet::new();
-    let mut curated_reported: HashSet<usize> = HashSet::new();
     for (index, clause) in loaded.model.imports.iter().enumerate() {
         let Some(resolved) = loaded.imports.get(index) else {
             continue;
@@ -127,7 +126,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
         }
 
         if ctx.graph.options().resolution_notes
-            && let Some((rec_index, rec)) = record
+            && let Some((_, rec)) = record
         {
             if resolved.candidates.len() > 1 && resolved.matched == Matched::NameOnly {
                 let finding = Finding::new(
@@ -155,11 +154,6 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                 )
                 .with_help("pin it in glint.toml once the module is published, or import the RFC");
                 ctx.report(finding);
-            }
-            if let Some(message) = curated_note(rec)
-                && curated_reported.insert(rec_index)
-            {
-                ctx.report(Finding::new("I105", message, ctx.loc(clause.module_range)));
             }
         }
 
@@ -303,34 +297,6 @@ fn registry_note(
         entry.registrant(),
         against.description,
         against.registrant()
-    ))
-}
-
-/// The `I105` note for a corpus module whose text is not the published one: corrected by errata patches, or replaced
-/// by a `correction` override. `None` for a module as published (or repaired by an `extraction` override).
-fn curated_note(rec: &glint_corpus::ModuleRecord) -> Option<String> {
-    let document = glint_corpus::document_title(&rec.source.document);
-    if let SourceKind::Overridden { tier, errata_ids } = &rec.source.kind
-        && *tier == glint_corpus::OverrideTier::Correction
-    {
-        let errata = if errata_ids.is_empty() {
-            String::new()
-        } else {
-            format!(", errata {}", errata_ids.join(", "))
-        };
-        return Some(format!(
-            "using curated version of {} from {document} (correction{errata})",
-            rec.name
-        ));
-    }
-    if rec.source.errata.is_empty() {
-        return None;
-    }
-    let ids: Vec<String> = rec.source.errata.iter().map(u32::to_string).collect();
-    Some(format!(
-        "using {} from {document} as corrected by errata {}",
-        rec.name,
-        ids.join(", ")
     ))
 }
 
