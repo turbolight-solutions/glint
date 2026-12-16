@@ -29,6 +29,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: corpus/fetch.sh
+      # The standalone modules of corpus/sources.toml (ITU-T, ETSI, ...) are published editions that do not change, so
+      # they are kept between runs: a day on which a site turns the runner away (ITU-T has answered every request with
+      # an HTML page) does not hold up the data. corpus-build checks each cached file and downloads it again when it is
+      # not the module listed; a new entry in the manifest makes a new key, which starts from the last cache.
+      - uses: actions/cache@v5
+        with:
+          path: corpus/cache/files
+          key: standalone-modules-${{ hashFiles('corpus/sources.toml') }}
+          restore-keys: standalone-modules-
       - name: Build the data
         id: build
         run: |
