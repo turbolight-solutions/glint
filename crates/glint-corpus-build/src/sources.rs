@@ -3,8 +3,10 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::Duration;
 
 use glint_corpus::{BODY_RFC, ModuleSource, Oid, SourceKind};
+use reqwest::blocking::Client;
 use serde::Deserialize;
 
 /// When a module is bundled.
@@ -184,6 +186,15 @@ pub fn fetch(entries: &[&Entry], cache: &Path) -> (Vec<Fetched>, Vec<String>) {
     let mut out = Vec::new();
     let mut problems = Vec::new();
     let _ = std::fs::create_dir_all(cache);
+    let client = match client() {
+        Ok(client) => client,
+        Err(why) => {
+            for entry in entries {
+                problems.push(format!("{} from {}: {why}", entry_label(entry), entry.url));
+            }
+            return (out, problems);
+        }
+    };
     for entry in entries {
         let file = cache.join(cache_name(entry));
         let cached = std::fs::read(&file)
@@ -192,15 +203,9 @@ pub fn fetch(entries: &[&Entry], cache: &Path) -> (Vec<Fetched>, Vec<String>) {
             .filter(|text| not_the_module(text, entry).is_none());
         let text = match cached {
             Some(text) => Ok(text),
-            None => download(&entry.url).and_then(|(bytes, content_type)| {
-                let text = decode(&bytes);
-                match not_the_module(&text, entry) {
-                    None => {
-                        let _ = std::fs::write(&file, &bytes);
-                        Ok(text)
-                    }
-                    Some(why) => Err(format!("{why} (content type {content_type})")),
-                }
+            None => download_module(&client, entry).map(|(bytes, text)| {
+                let _ = std::fs::write(&file, &bytes);
+                text
             }),
         };
         match text {
@@ -274,12 +279,80 @@ fn not_the_module(text: &str, entry: &Entry) -> Option<String> {
     }
 }
 
-/// The body of a successful download and its content type.
-fn download(url: &str) -> Result<(Vec<u8>, String), String> {
-    let response = reqwest::blocking::get(url).map_err(|e| e.to_string())?;
+/// The pauses before the second and third tries of a download that the server answered with an error status or
+/// with something other than the module. ITU-T's site has answered a whole run from a CI runner with an HTML page in
+/// place of every module; a later try may get the file. A request that gets no answer at all is not tried again.
+const RETRY_PAUSES: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
+
+/// The client for the downloads: it names itself, since some sites turn away requests without a User-Agent.
+fn client() -> Result<Client, String> {
+    Client::builder()
+        .user_agent(concat!("glint-corpus-build/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Why a download did not give the module: no answer from the server, or an answer that was not the module.
+enum Failure {
+    NoAnswer(String),
+    Answer(String),
+}
+
+/// The bytes and text of the module `entry` lists, downloaded from its URL. An answer that is an error status or
+/// not the module is tried again after each of [`RETRY_PAUSES`]; the problem is that of the last try.
+fn download_module(client: &Client, entry: &Entry) -> Result<(Vec<u8>, String), String> {
+    let mut pauses = RETRY_PAUSES.iter();
+    loop {
+        let attempt = download(client, &entry.url).and_then(|(bytes, content_type)| {
+            let text = decode(&bytes);
+            match not_the_module(&text, entry) {
+                None => Ok((bytes, text)),
+                Some(why) => Err(Failure::Answer(match page_title(&text) {
+                    Some(title) => {
+                        format!("{why} (content type {content_type}, page title {title:?})")
+                    }
+                    None => format!("{why} (content type {content_type})"),
+                })),
+            }
+        });
+        match attempt {
+            Ok(module) => return Ok(module),
+            Err(Failure::NoAnswer(why)) => return Err(why),
+            Err(Failure::Answer(why)) => match pauses.next() {
+                Some(pause) => std::thread::sleep(*pause),
+                None => return Err(why),
+            },
+        }
+    }
+}
+
+/// The text of the `<title>` of an HTML page, whitespace collapsed, when `text` has a non-empty one.
+fn page_title(text: &str) -> Option<String> {
+    // ASCII lowercasing keeps every byte offset, so offsets in `lower` are offsets in `text`.
+    let lower = text.to_ascii_lowercase();
+    let open = lower.find("<title")?;
+    let (_, after_open) = lower.get(open..)?.split_once('>')?;
+    let start = lower.len().checked_sub(after_open.len())?;
+    let (inner, _) = after_open.split_once("</title")?;
+    let end = start.checked_add(inner.len())?;
+    let title = text
+        .get(start..end)?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!title.is_empty()).then_some(title)
+}
+
+/// The body of a download the server answered with a success status, and its content type.
+fn download(client: &Client, url: &str) -> Result<(Vec<u8>, String), Failure> {
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|e| Failure::NoAnswer(e.to_string()))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("HTTP {status}"));
+        return Err(Failure::Answer(format!("HTTP {status}")));
     }
     let content_type = response
         .headers()
@@ -287,7 +360,9 @@ fn download(url: &str) -> Result<(Vec<u8>, String), String> {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("not given")
         .to_owned();
-    let bytes = response.bytes().map_err(|e| e.to_string())?;
+    let bytes = response
+        .bytes()
+        .map_err(|e| Failure::NoAnswer(e.to_string()))?;
     Ok((bytes.to_vec(), content_type))
 }
 
@@ -324,6 +399,20 @@ fn windows_1252(byte: u8) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_title_names_an_html_page() {
+        assert_eq!(
+            page_title("<html><head><TITLE>\n  Request\n Rejected </TITLE></head></html>")
+                .as_deref(),
+            Some("Request Rejected")
+        );
+        assert_eq!(page_title("<html><title></title></html>"), None);
+        assert_eq!(
+            page_title("Standalone { 1 2 3 4 } DEFINITIONS ::= BEGIN END"),
+            None
+        );
+    }
 
     fn entry(name: &str, oid: &str, edition: &str) -> Entry {
         Entry {
