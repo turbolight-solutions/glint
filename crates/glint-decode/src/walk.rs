@@ -12,6 +12,7 @@ use glint_ir::{
 
 use crate::ber::{self, Raw, Tag};
 use crate::finding::{self, DecodeFinding};
+use crate::inner::{Part, Shape, violations};
 use crate::value::{self, OidName, Rendered};
 use crate::{Decoded, Oracle, SchemaState, Tlv};
 
@@ -35,6 +36,7 @@ pub(crate) fn decode(
         hinted: None,
         depth: 0,
         last_record: None,
+        shape: None,
     };
     let mut tlvs = Vec::new();
     for (index, raw) in raws.iter().enumerate() {
@@ -378,6 +380,8 @@ struct Walker<'b> {
     depth: usize,
     /// The values of the record decoded last, for the record that holds it.
     last_record: Option<Vec<(String, Key)>>,
+    /// What the value decoded last holds, for the constraints of the value that holds it.
+    shape: Option<Shape>,
 }
 
 impl<'b> Walker<'b> {
@@ -578,6 +582,7 @@ impl<'b> Walker<'b> {
         mut label: Label,
         mut ctx: Ctx<'s>,
     ) -> Tlv {
+        self.shape = None;
         if self.depth > MAX_DEPTH {
             let mut node = self.schemaless(raw);
             node.findings
@@ -668,9 +673,9 @@ impl<'b> Walker<'b> {
                 }
                 None => self.schemaless(raw),
             },
-            Kind::Sequence(record) => self.record(set, record, false, ovr, raw, label),
-            Kind::Set(record) => self.record(set, record, true, ovr, raw, label),
-            Kind::Choice(record) => self.choice(set, record, raw, label),
+            Kind::Sequence(record) => self.record(set, record, false, ovr, raw, label, &ctx),
+            Kind::Set(record) => self.record(set, record, true, ovr, raw, label, &ctx),
+            Kind::Choice(record) => self.choice(set, record, raw, label, &ctx),
             Kind::SequenceOf(c) => self.collection(set, c, false, ovr, raw, label, &ctx),
             Kind::SetOf(c) => self.collection(set, c, true, ovr, raw, label, &ctx),
             Kind::OpenType(open) => self.open_type(set, open, raw, label),
@@ -768,6 +773,7 @@ impl<'b> Walker<'b> {
         if !raw.constructed() && matches!(kind, Kind::OctetString | Kind::BitString { .. }) {
             self.contents(set, &mut node, raw, kind, ctx);
         }
+        self.shape = node.value.clone().map(Shape::Leaf);
         node
     }
 
@@ -1133,12 +1139,14 @@ impl<'b> Walker<'b> {
                 return node;
             }
         }
+        self.shape = None;
         let mut node = self.schemaless(raw);
         node.field = label.field;
         node.findings.extend(finding);
         node
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &mut self,
         set: &IrSet,
@@ -1147,6 +1155,7 @@ impl<'b> Walker<'b> {
         ovr: Option<glint_ir::Tag>,
         raw: &Raw,
         label: Label,
+        ctx: &Ctx<'_>,
     ) -> Tlv {
         let expected = ovr.unwrap_or(universal(if is_set { 17 } else { 16 }));
         if !raw.tag.is_some_and(|t| t.is(expected) && t.constructed) {
@@ -1165,6 +1174,7 @@ impl<'b> Walker<'b> {
         });
         let components = &record.components;
         let mut seen = vec![false; components.len()];
+        let mut shapes: Vec<Option<Shape>> = vec![None; components.len()];
         let mut next = 0usize;
         for child in &raw.children {
             let pick = components
@@ -1204,8 +1214,10 @@ impl<'b> Walker<'b> {
                 field: Some(component.name.clone()),
                 type_name: None,
             };
-            let tlv = self.ty(set, &component.ty, None, child, label, Ctx::default());
-            let mut tlv = tlv;
+            let mut tlv = self.ty(set, &component.ty, None, child, label, Ctx::default());
+            if let Some(slot) = shapes.get_mut(index) {
+                *slot = self.shape.take();
+            }
             if let (Presence::Default(default), Some(value)) =
                 (&component.presence, leaf_value(&tlv))
                 && is_default(default, value)
@@ -1247,11 +1259,34 @@ impl<'b> Walker<'b> {
                 ));
             }
         }
+        let parts = components
+            .iter()
+            .zip(seen)
+            .zip(shapes)
+            .map(|((component, seen), shape)| Part {
+                name: component.name.clone(),
+                optional: matches!(component.presence, Presence::Optional),
+                // a DEFAULT component left out of the encoding is in the value, with its default (X.680 25.7)
+                present: seen || matches!(component.presence, Presence::Default(_)),
+                shape,
+            })
+            .collect();
+        let shape = Shape::Record(parts);
+        node.findings
+            .extend(violations(set, &ctx.constraints, &shape));
+        self.shape = Some(shape);
         self.last_record = self.frames.pop().map(|f| f.values);
         node
     }
 
-    fn choice(&mut self, set: &IrSet, record: &Record, raw: &Raw, label: Label) -> Tlv {
+    fn choice(
+        &mut self,
+        set: &IrSet,
+        record: &Record,
+        raw: &Raw,
+        label: Label,
+        ctx: &Ctx<'_>,
+    ) -> Tlv {
         let alternative = record.components.iter().find(|c| fits(set, &c.ty, raw));
         let Some(alternative) = alternative else {
             if record.extensible {
@@ -1277,7 +1312,16 @@ impl<'b> Walker<'b> {
             field: Some(field),
             type_name: label.type_name,
         };
-        self.ty(set, &alternative.ty, None, raw, inner, Ctx::default())
+        let mut node = self.ty(set, &alternative.ty, None, raw, inner, Ctx::default());
+        let shape = Shape::Choice {
+            alternatives: record.components.iter().map(|c| c.name.clone()).collect(),
+            chosen: alternative.name.clone(),
+            value: self.shape.take().map(Box::new),
+        };
+        node.findings
+            .extend(violations(set, &ctx.constraints, &shape));
+        self.shape = Some(shape);
+        node
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1300,15 +1344,20 @@ impl<'b> Walker<'b> {
             return self.mismatch(raw, label, &text);
         }
         let mut node = self.node(raw, label);
+        let mut elements = Vec::with_capacity(raw.children.len());
         for child in &raw.children {
             let label = Label {
                 field: collection.element_name.clone(),
                 type_name: None,
             };
             let tlv = self.ty(set, &collection.element, None, child, label, Ctx::default());
+            elements.push(self.shape.take());
             node.children.push(tlv);
         }
         self.last_record = None;
+        let shape = Shape::Collection(elements);
+        node.findings
+            .extend(violations(set, &ctx.constraints, &shape));
         if let Some(range) = ctx.summary.and_then(|s| s.size.as_ref())
             && !range.extensible
             && outside(
@@ -1340,6 +1389,7 @@ impl<'b> Walker<'b> {
                 ));
             }
         }
+        self.shape = Some(shape);
         node
     }
 }

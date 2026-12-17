@@ -6,7 +6,7 @@
 //! is in permissive and drops out of an intersection, and the constraint is reported as not checked.
 
 use glint_ir::{
-    Bound, ComponentConstraint, Constraint, ElementSet, IrSet, Kind, NamedNumber,
+    Bound, ComponentConstraint, Constraint, ElementSet, IrSet, Kind, NamedNumber, Presence,
     PresenceConstraint, Type, Value,
 };
 
@@ -420,6 +420,14 @@ impl<'s> Lowering<'s> {
                     name: item.name.clone(),
                     present: false,
                 }),
+                // an empty presence constraint on an OPTIONAL component of a full specification is PRESENT
+                // (X.680 51.8.10.3 a)
+                None if !partial && !choice && matches!(component.presence, Presence::Optional) => {
+                    checks.push(Check::Presence {
+                        name: item.name.clone(),
+                        present: true,
+                    });
+                }
                 Some(PresenceConstraint::Optional) | None => {}
             }
             if let Some(constraint) = &item.constraint {
@@ -434,10 +442,11 @@ impl<'s> Lowering<'s> {
             }
         }
         if !partial {
-            // a full specification: what it does not list is absent (X.680 51.8.6)
+            // a full specification: what it does not list is absent, if it can be constrained to be: an alternative,
+            // or a component marked OPTIONAL (X.680 51.8.7, 51.8.10)
             for c in &record.components {
                 let listed = items.iter().any(|i| i.name == c.name);
-                if !listed && (choice || !c.presence.is_required()) {
+                if !listed && (choice || matches!(c.presence, Presence::Optional)) {
                     checks.push(Check::Presence {
                         name: c.name.clone(),
                         present: false,
@@ -484,6 +493,54 @@ mod tests {
 
     fn int(v: i128) -> Bound {
         Bound::Inclusive(Value::Integer(v))
+    }
+
+    // X.680 51.8.7, 51.8.10.1, 51.8.10.3 a)
+    #[test]
+    fn full_specifications() {
+        let component = |name: &str, presence: Presence| glint_ir::Component {
+            name: name.to_owned(),
+            presence,
+            region: glint_ir::Region::Root,
+            group: None,
+            version: None,
+            ty: Type::of(Kind::Integer { named: Vec::new() }),
+        };
+        let mut ty = Type::of(Kind::Sequence(glint_ir::Record {
+            components: vec![
+                component("a", Presence::Optional),
+                component("b", Presence::Optional),
+                component("c", Presence::Default(Value::Integer(0))),
+                component("d", Presence::Required),
+            ],
+            extensible: false,
+        }));
+        ty.constraints.push(Constraint::of(
+            ElementSet::WithComponents {
+                partial: false,
+                items: vec![ComponentConstraint {
+                    name: "a".to_owned(),
+                    constraint: None,
+                    presence: None,
+                }],
+            },
+            "(WITH COMPONENTS { a })",
+        ));
+        let (rules, _) = lower(&empty(), &ty, &caps());
+        // `a` listed with no keyword: PRESENT; `b` OPTIONAL and unlisted: ABSENT; `c` (DEFAULT) and `d`: no constraint
+        assert_eq!(
+            rules[0].check,
+            Check::All(vec![
+                Check::Presence {
+                    name: "a".to_owned(),
+                    present: true,
+                },
+                Check::Presence {
+                    name: "b".to_owned(),
+                    present: false,
+                },
+            ])
+        );
     }
 
     #[test]

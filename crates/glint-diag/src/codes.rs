@@ -547,7 +547,7 @@ const CODES: &[CodeInfo] = &[
     CodeInfo {
         code: "E407",
         severity: Severity::Error,
-        title: "A value outside the constraints of its type: value range, size, permitted alphabet, or a simple table constraint",
+        title: "A value outside the constraints of its type: value range, size, permitted alphabet, a simple table constraint, or the components a WITH COMPONENTS or WITH COMPONENT constraint permits",
         basis: "X.680 49–51; X.682 10",
     },
     CodeInfo {

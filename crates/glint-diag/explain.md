@@ -1308,7 +1308,7 @@ END
 
 ## E407
 
-The value is outside the constraints of its type: an integer outside its value range, a string, octet string, bit string or collection outside its size range, a character outside the permitted alphabet, or a value that is not the key of any object of the set in a simple table constraint of a set that is not extensible. Extensible constraints (`(1..10, ...)`) are not checked, since a later version may permit more.
+The value is outside the constraints of its type: an integer outside its value range, a string, octet string, bit string or collection outside its size range, a character outside the permitted alphabet, a value that is not the key of any object of the set in a simple table constraint of a set that is not extensible, or a `SEQUENCE`, `SET`, `CHOICE` or collection that a `WITH COMPONENTS` or `WITH COMPONENT` constraint excludes (X.680 51.8): a component present that must be ABSENT, absent that must be PRESENT, left out of a full specification, or whose value breaks the constraint written on it. A union of such constraints fails only when every alternative does, and a constraint the decoder cannot judge from the encoding is not reported. Extensible constraints (`(1..10, ...)`) are not checked, since a later version may permit more.
 
 ```asn1 schema
 M DEFINITIONS ::= BEGIN

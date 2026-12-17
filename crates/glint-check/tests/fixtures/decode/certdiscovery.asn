@@ -1,0 +1,99 @@
+-- draft-ietf-lamps-certdiscovery, Appendix A, with the constraint Mike StJohns proposed for
+-- RelatedCertificateDescriptor (https://github.com/lamps-wg/certificatediscovery/issues/58) and numbers for the
+-- TBD arcs. RFC 9763's RelatedCertificate is stubbed with the same structure.
+
+RelatedCertificate { iso(1) identified-organization(3) dod(6) internet(1) security(5)
+   mechanisms(5) pkix(7) id-mod(0) id-mod-related-cert-2023(115) }
+
+   DEFINITIONS IMPLICIT TAGS ::=
+
+   BEGIN
+
+   IMPORTS
+    AlgorithmIdentifier{}, DIGEST-ALGORITHM
+    FROM AlgorithmInformation-2009
+      { iso(1) identified-organization(3) dod(6) internet(1) security(5)
+      mechanisms(5) pkix(7) id-mod(0)
+      id-mod-algorithmInformation-02(58) } ;
+
+   RelatedCertificate ::= SEQUENCE {
+     hashAlgorithm AlgorithmIdentifier{DIGEST-ALGORITHM, {...}},
+     hashValue OCTET STRING
+   }
+
+   END
+
+CertDiscovery { iso(1) identified-organization(3) dod(6) internet(1)
+   security(5) mechanisms(5) pkix(7) id-mod(0) id-mod-CertDiscovery(999) }
+
+   DEFINITIONS EXPLICIT TAGS ::=
+
+   BEGIN
+
+   -- EXPORTS ALL --
+
+   IMPORTS
+    OTHER-NAME
+    FROM PKIX1Implicit-2009
+      { iso(1) identified-organization(3) dod(6) internet(1) security(5)
+      mechanisms(5) pkix(7) id-mod(0) id-mod-pkix1-implicit-02(59) }
+
+    id-pkix, id-ad, Certificate
+    FROM PKIX1Explicit-2009
+      { iso(1) identified-organization(3) dod(6) internet(1) security(5)
+      mechanisms(5) pkix(7) id-mod(0) id-mod-pkix1-explicit-02(51) }
+
+    AlgorithmIdentifier{}, SIGNATURE-ALGORITHM, PUBLIC-KEY
+    FROM AlgorithmInformation-2009
+      { iso(1) identified-organization(3) dod(6) internet(1) security(5)
+      mechanisms(5) pkix(7) id-mod(0)
+      id-mod-algorithmInformation-02(58) }
+
+    RelatedCertificate
+    FROM RelatedCertificate
+      { iso(1) identified-organization(3) dod(6)
+       internet(1) security(5) mechanisms(5) pkix(7) id-mod(0)
+     id-mod-related-cert-2023(115)} ;
+
+   id-ad-certDiscovery OBJECT IDENTIFIER ::= { id-ad 998 }
+
+   -- Other Name OID Arc --
+
+   id-on OBJECT IDENTIFIER ::= { id-pkix 8 }
+
+   -- Certificate Discovery Access Descriptor --
+
+   id-on-relatedCertificateDescriptor OBJECT IDENTIFIER ::= { id-on 997 }
+
+   -- Always encode as a GeneralName uniform resource identifier (URI)
+   id-ad-certDiscoverySelfLocation OBJECT IDENTIFIER ::= { id-ad 996 }
+
+   on-RelatedCertificateDescriptor OTHER-NAME ::= {
+      RelatedCertificateDescriptor IDENTIFIED BY id-on-relatedCertificateDescriptor
+   }
+
+   RelatedCertificateDescriptor ::= SEQUENCE {
+     method CertDiscoveryMethod,
+     signatureAlgorithm [0] AlgorithmIdentifier{SIGNATURE-ALGORITHM, {...}}
+                            OPTIONAL,
+     publicKeyAlgorithm [1] AlgorithmIdentifier{PUBLIC-KEY, {...}} OPTIONAL,
+     certHash [2] RelatedCertificate OPTIONAL
+   } (WITH COMPONENTS {method (WITH COMPONENTS {byInclusion PRESENT}),
+                       signatureAlgorithm ABSENT,
+                       publicKeyAlgorithm ABSENT,
+                       certHash ABSENT } |
+      WITH COMPONENTS {...,
+                       method (WITH COMPONENTS {byInclusion ABSENT }) }
+
+     )
+
+   -- RelatedCertificate is defined in RFC 9763
+
+   CertDiscoveryMethod ::= CHOICE {
+     byUri IA5String,
+     byInclusion Certificate,
+     byLocalPolicy NULL,
+     byOther [0] INSTANCE OF OTHER-DISCOVERY-METHOD
+   }
+
+   OTHER-DISCOVERY-METHOD ::= TYPE-IDENTIFIER
