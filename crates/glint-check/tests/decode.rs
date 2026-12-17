@@ -336,3 +336,207 @@ fn signed_keys_parameters_by_an_open_record_and_leaves_plain_signatures_alone() 
     );
     assert_eq!(decoded.tlvs[0].children[2].children.len(), 1);
 }
+
+const PRESENCE: &str = "Presence DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Source ::= CHOICE { byInclusion OCTET STRING, byUri IA5String, byHash OCTET STRING }
+Included ::= Source (WITH COMPONENTS { byInclusion PRESENT })
+OnlyInclusion ::= Source (WITH COMPONENTS { byInclusion })
+NotByUri ::= Source (WITH COMPONENTS { ..., byUri ABSENT })
+Loose ::= Source (WITH COMPONENTS { byInclusion PRESENT }, ...)
+Holder ::= SEQUENCE { source Included }
+Both ::= SEQUENCE { a INTEGER OPTIONAL, b INTEGER OPTIONAL }
+  (WITH COMPONENTS { ..., a PRESENT, b PRESENT } | WITH COMPONENTS { ..., a ABSENT, b ABSENT })
+Versioned ::= SEQUENCE { version INTEGER, extra INTEGER OPTIONAL }
+  (WITH COMPONENTS { ..., version (1), extra PRESENT } | WITH COMPONENTS { ..., version (0), extra ABSENT })
+Exact ::= SEQUENCE { a INTEGER OPTIONAL, b INTEGER OPTIONAL } (WITH COMPONENTS { a })
+Ints ::= SEQUENCE OF INTEGER
+Small ::= Ints (WITH COMPONENT (0..9))
+Outer ::= SEQUENCE { both Both } (WITH COMPONENTS { both (WITH COMPONENTS { ..., a PRESENT }) })
+END
+";
+
+/// The constraint findings of decoding `hex` as `ty` of the module above.
+fn constraint_findings(ty: &str, hex: &str) -> Vec<String> {
+    let set = lower(&[PRESENCE.to_owned()], &Corpus::default(), "Presence", ty);
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let decoded = decode(&bytes, Some((&set, set.root)), &NoOracle);
+    let all = decoded.all_findings();
+    assert!(all.iter().all(|f| f.code == "E407"), "{ty} {hex}: {all:?}");
+    all.iter().map(|f| f.message.clone()).collect()
+}
+
+// X.680 51.8: presence constraints, full specifications and the set arithmetic around them.
+#[test]
+fn with_components_constraints_are_checked() {
+    let ok = |ty: &str, hex: &str| {
+        let found = constraint_findings(ty, hex);
+        assert!(found.is_empty(), "{ty} {hex}: {found:?}");
+    };
+    let fails = |ty: &str, hex: &str, needle: &str| {
+        let found = constraint_findings(ty, hex);
+        assert!(
+            found.len() == 1 && found[0].contains(needle),
+            "{ty} {hex}: {found:?}"
+        );
+    };
+    let by_uri = "8108687474703a2f2f78"; // byUri "http://x"
+    let by_inclusion = "80020102";
+    let by_hash = "82020102";
+
+    // a CHOICE restricted to one alternative, alone and as a component
+    fails(
+        "Included",
+        by_uri,
+        "the alternative `byUri` is chosen, but `byInclusion` must be PRESENT",
+    );
+    ok("Included", by_inclusion);
+    fails(
+        "Holder",
+        &format!("300ca00a{by_uri}"),
+        "`byInclusion` must be PRESENT",
+    );
+    ok("Holder", &format!("3006a004{by_inclusion}"));
+    // a full specification makes what it does not list absent
+    fails(
+        "OnlyInclusion",
+        by_hash,
+        "the full specification does not list it",
+    );
+    ok("OnlyInclusion", by_inclusion);
+    fails("NotByUri", by_uri, "but must be ABSENT");
+    ok("NotByUri", by_hash);
+    // extensible constraints are not checked
+    ok("Loose", by_uri);
+
+    // a union holds when either alternative does (RFC 5280 AuthorityKeyIdentifier)
+    ok("Both", "3000");
+    ok("Both", "3006800105810106");
+    fails("Both", "3003800105", "no alternative holds");
+    // inner value constraints decide between the alternatives
+    ok("Versioned", "3006800101810107");
+    ok("Versioned", "3003800100");
+    fails(
+        "Versioned",
+        "3003800101",
+        "`extra` is absent, but must be PRESENT",
+    );
+    fails("Versioned", "3006800100810107", "`version`: 0 is not 1");
+    ok("Exact", "3003800105");
+    fails(
+        "Exact",
+        "3006800105810106",
+        "`b` is present, but the full specification does not list it",
+    );
+    // listed with no keyword, an OPTIONAL component of a full specification is PRESENT (X.680 51.8.10.3 a)
+    fails("Exact", "3000", "`a` is absent, but must be PRESENT");
+
+    // WITH COMPONENT constrains every element of a collection
+    ok("Small", "3006020105020109");
+    fails("Small", "300602010502010a", "element 1: 10 is outside 0..9");
+
+    // a constraint on a component's components; the component's own constraint still applies
+    fails(
+        "Outer",
+        "3002a000",
+        "`both`: `a` is absent, but must be PRESENT",
+    );
+    ok("Outer", "3008a006800105810106");
+    fails("Outer", "3005a003800105", "no alternative holds");
+}
+
+/// `RelatedCertificateDescriptor` with the constraint of lamps-wg/certificatediscovery#58, and with its second
+/// alternative made partial; the E407 messages of decoding `der` as each.
+fn certdiscovery(der: &[u8]) -> (Vec<String>, Vec<String>) {
+    let written = read("tests/fixtures/decode/certdiscovery.asn");
+    let partial = written.replace(
+        "method (WITH COMPONENTS {byInclusion ABSENT })",
+        "method (WITH COMPONENTS {..., byInclusion ABSENT })",
+    );
+    assert_ne!(written, partial);
+    let run = |text: String| {
+        let mut texts = rfc5912_texts();
+        texts.push(text);
+        let set = lower(
+            &texts,
+            &Corpus::default(),
+            "CertDiscovery",
+            "RelatedCertificateDescriptor",
+        );
+        let decoded = decode(der, Some((&set, set.root)), &NoOracle);
+        let all = decoded.all_findings();
+        assert!(all.iter().all(|f| f.code == "E407"), "{all:?}");
+        all.iter().map(|f| f.message.clone()).collect::<Vec<_>>()
+    };
+    (run(written), run(partial))
+}
+
+/// A SEQUENCE of the TLVs.
+fn sequence(parts: &[&[u8]]) -> Vec<u8> {
+    let body: Vec<u8> = parts.concat();
+    let mut out = vec![0x30];
+    match body.len() {
+        n @ 0..=0x7f => out.push(u8::try_from(n).unwrap()),
+        n @ 0x80..=0xff => out.extend([0x81, u8::try_from(n).unwrap()]),
+        n => out.extend([
+            0x82,
+            u8::try_from(n >> 8).unwrap(),
+            u8::try_from(n & 0xff).unwrap(),
+        ]),
+    }
+    out.extend(body);
+    out
+}
+
+// The second alternative of the constraint is a full specification of `method` (X.680 51.8.7, 51.8.10.2): it lists only
+// `byInclusion`, so every alternative is ABSENT and nothing satisfies it. Only `byInclusion` alone is valid.
+#[test]
+fn certdiscovery_constraint_admits_only_by_inclusion_as_written() {
+    let by_uri: &[u8] = b"\x16\x08http://x";
+    let cert = certificate();
+    // [0] EXPLICIT AlgorithmIdentifier { ecdsa-with-SHA256 }
+    let signature_algorithm: &[u8] = &[
+        0xa0, 0x0c, 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02,
+    ];
+
+    let (written, partial) = certdiscovery(&sequence(&[&cert]));
+    assert!(
+        written.is_empty() && partial.is_empty(),
+        "{written:?} {partial:?}"
+    );
+
+    let (written, partial) = certdiscovery(&sequence(&[by_uri]));
+    assert!(
+        written.len() == 1
+            && written[0]
+                .contains("the alternative `byUri` is chosen, but `byInclusion` must be PRESENT")
+            && written[0].contains(
+                "the alternative `byUri` is chosen, but the full specification does not list it"
+            ),
+        "{written:?}"
+    );
+    assert!(partial.is_empty(), "{partial:?}");
+
+    let (written, partial) = certdiscovery(&sequence(&[by_uri, signature_algorithm]));
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert!(partial.is_empty(), "{partial:?}");
+
+    let (written, partial) = certdiscovery(&sequence(&[b"\x05\x00"]));
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert!(partial.is_empty(), "{partial:?}");
+
+    // byInclusion with anything else breaks both alternatives either way
+    let (written, partial) = certdiscovery(&sequence(&[&cert, signature_algorithm]));
+    for found in [&written, &partial] {
+        assert!(
+            found.len() == 1
+                && found[0].contains("`signatureAlgorithm` is present, but must be ABSENT")
+                && found[0].contains(
+                    "`method`: the alternative `byInclusion` is chosen, but must be ABSENT"
+                ),
+            "{found:?}"
+        );
+    }
+}

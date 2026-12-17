@@ -194,7 +194,7 @@ pub struct Tlv {
 - unresolved open-type keys;
 - trailing data.
 
-Findings carry codes in the existing diagnostics scheme, documented in `explain`: `E400` (malformed), `E401` (invalid contents), `W402` (DER), `E403` (tag mismatch), `E404` (missing component), `E405` (unexpected TLV), `I406` (unknown extension addition), `E407` (constraint), `W408` (unresolved open type), `E409` (trailing data). The 3xx range this spec first sketched belongs to the snippet checks. Constraints are checked from the IR's summaries (value, size, alphabet) and simple table constraints; extensible constraints are not checked, and `WITH COMPONENTS` presence constraints are not yet.
+Findings carry codes in the existing diagnostics scheme, documented in `explain`: `E400` (malformed), `E401` (invalid contents), `W402` (DER), `E403` (tag mismatch), `E404` (missing component), `E405` (unexpected TLV), `I406` (unknown extension addition), `E407` (constraint), `W408` (unresolved open type), `E409` (trailing data). The 3xx range this spec first sketched belongs to the snippet checks. Constraints are checked from the IR's summaries (value, size, alphabet) and simple table constraints. `WITH COMPONENTS` and `WITH COMPONENT` constraints (X.680 51.8) are judged against what the walk decoded: which components are present, which alternative is chosen, and the values of leaves, with union, intersection and `EXCEPT` around them. A constraint holds, fails or cannot be judged (a value constraint on a record, say), and only a failure is reported, so a union fails only when every alternative does. Extensible constraints are not checked.
 
 ### Mismatch behaviour
 

@@ -8,6 +8,7 @@
 
 mod ber;
 mod finding;
+mod inner;
 mod input;
 mod text;
 mod value;
