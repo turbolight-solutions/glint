@@ -354,6 +354,7 @@ rfc	errata_id	decision	by	fingerprint	rule	note
 8995	6834	not-applicable	claude	f5bd7abfa69ef264	modules	prose / non-ASN.1 notation
 8995	7576	not-applicable	claude	bd48b8bbb2fa4379	modules	prose / non-ASN.1 notation
 8995	8269	not-applicable	claude	80e83c98370dedd9	modules	prose / non-ASN.1 notation
+8995	9352	not-applicable	claude	941c48a8ccbeb4a5	asn1	CDDL (voucherstatus.cddl, section 5.7), not ASN.1
 9286	7118	patched	claude	917adae97f7a42c9	asn1	Manifest fileList is SEQUENCE SIZE (1..MAX) in the Appendix A module and its Section 4.2 inline copy (the notes say an empty list is invalid)
 9399	7534	not-applicable	claude	1c7f1604e9c7af20	asn1	prose
 9399	7535	not-applicable	claude	01c91952d1b5a918	asn1	prose
