@@ -3,6 +3,7 @@
 
 pub mod artifacts;
 mod closure;
+mod closure_text;
 mod config;
 mod decode;
 mod pipeline;
@@ -11,7 +12,9 @@ mod source;
 pub use closure::{
     ArcFill, ArcOrigin, BuiltinDefinition, BuiltinImport, Closure, ClosureInput, ClosureModule,
     ClosureOptions, FIRST_AUTO_ARC, ModuleRename, OidKey, Problem, Rename, Role, Warning, closure,
+    written_sites,
 };
+pub use closure_text::combined_file;
 pub use config::{Config, ConfigError, ExamplesConfig, SeveritySetting};
 pub use decode::{
     CorpusOracle, find_corpus_module, lower_corpus_root, lower_corpus_type, lower_user_type,

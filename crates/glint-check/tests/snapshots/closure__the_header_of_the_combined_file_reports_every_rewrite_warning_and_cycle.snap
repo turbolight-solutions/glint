@@ -1,0 +1,41 @@
+---
+source: crates/glint-check/tests/closure.rs
+expression: combined
+---
+-- Import closure of top.asn
+-- glint [version], corpus data build
+--
+-- Modules, dependencies first:
+--   Top  input  top.asn
+--
+-- Modules renamed, since the set needs two modules of their name:
+--   rfc1#Base: Base -> Base-rfc1
+--
+-- Imports renamed to the module they resolve to:
+--   Top: Draft-Base -> Base
+--
+-- Definitions of built-in types commented out (/* */ in the module text):
+--   These modules are written in 1988 ASN.1 (X.208), which has no UniversalString, BMPString or
+--   UTF8String, so they define them with the universal tag a later edition gave the type, e.g.
+--   UniversalString ::= [UNIVERSAL 28] IMPLICIT OCTET STRING. In current ASN.1 these are built-in
+--   types: their names are reserved words (X.680 12.38) that no type reference may be (12.2.2), and
+--   no module may assign universal tags (31.2.5), so a compiler rejects the definition. The built-in
+--   type is encoded alike. Only a definition with exactly the type's own tag is commented out, as
+--   RFC 5280's PKIX1Implicit88 says to do "if 'new' types are supported"; imports of it are too.
+--   Old: BMPString
+--   Top: import of BMPString from Old
+--
+-- Object identifier arcs that had no number:
+--   module Top: 7, copied from rfc2#Top, in Top (TBD), Other (TBD1)
+--   value id-x: 10000, auto-assigned, in Top (TBD2)
+--
+-- Left as written, though a compiler may reject it:
+--   Top: imports Older-Base, which resolves by its identifier to Base; a compiler that finds imports by name will not find it (the rename option renames the import)
+--   OID: module Top has no number for its last arc in Top (TBD) (the renumber option gives it a number)
+--   OID: value id-isis has no number for its last arc in Isis (TBD), as published in rfc1142 (only a correction of the document, such as an RFC erratum, can number it; the renumber option numbers drafts and input files only)
+--   Old: defines UTF8String, a built-in type in current ASN.1, which a compiler of current ASN.1 rejects (the builtin-strings option comments it out)
+--
+-- Import cycles (order approximate):
+--   A -> B
+
+Base { 1 2 3 } DEFINITIONS ::= BEGIN T ::= INTEGER END

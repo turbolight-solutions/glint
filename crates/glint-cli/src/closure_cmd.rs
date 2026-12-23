@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use clap::Args as ClapArgs;
 use glint_check::{
-    ArcOrigin, Closure, ClosureInput, ClosureOptions, Problem, Role, Warning, closure,
+    Closure, ClosureInput, ClosureOptions, Problem, Warning, closure, combined_file, written_sites,
 };
 use glint_corpus::{Corpus, CorpusProvider, Oid};
 
@@ -164,8 +164,8 @@ pub fn run(args: &Args) -> ExitCode {
         }
     };
     report(&result);
-    let header = combined_header(&result, &corpus.info().build);
-    if let Err(message) = write_out(&args.out, &result, &header) {
+    let combined = combined_file(&result, &corpus.info().build);
+    if let Err(message) = write_out(&args.out, &result, &combined) {
         return failure(&message);
     }
     ExitCode::from(EXIT_OK)
@@ -193,13 +193,6 @@ fn check_out_dir(dir: &Path) -> Result<(), String> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("cannot read {}: {error}", dir.display())),
-    }
-}
-
-fn arc_origin(origin: &ArcOrigin) -> String {
-    match origin {
-        ArcOrigin::Copied { from } => format!("copied from {from}"),
-        ArcOrigin::AutoAssigned => "auto-assigned".to_owned(),
     }
 }
 
@@ -246,17 +239,12 @@ fn report(result: &Closure) {
         );
     }
     for fill in &result.arcs {
-        let sites: Vec<String> = fill
-            .sites
-            .iter()
-            .map(|(module, written)| format!("{module} ({written})"))
-            .collect();
         eprintln!(
             "glint: OID: {} gets arc {} ({}) in {}",
             fill.key,
             fill.arc,
-            arc_origin(&fill.origin),
-            sites.join(", ")
+            fill.origin,
+            written_sites(&fill.sites)
         );
     }
     for cycle in &result.cycles {
@@ -267,119 +255,10 @@ fn report(result: &Closure) {
     }
 }
 
-fn combined_header(result: &Closure, build: &str) -> String {
-    let mut header = String::new();
-    let labels: Vec<&str> = result
-        .modules
-        .iter()
-        .filter(|m| m.role == Role::Input)
-        .map(|m| m.source.as_str())
-        .collect();
-    let _ = writeln!(header, "-- Import closure of {}", labels.join(", "));
-    let _ = writeln!(
-        header,
-        "-- glint {}, corpus data {build}",
-        env!("CARGO_PKG_VERSION")
-    );
-    let _ = writeln!(header, "--\n-- Modules, dependencies first:");
-    for module in &result.modules {
-        let _ = writeln!(
-            header,
-            "--   {}  {}  {}",
-            module.name,
-            module.role.as_str(),
-            module.source
-        );
-    }
-    if !result.module_renames.is_empty() {
-        let _ = writeln!(
-            header,
-            "--\n-- Modules renamed, since the set needs two modules of their name:"
-        );
-        for rename in &result.module_renames {
-            let _ = writeln!(
-                header,
-                "--   {}: {} -> {}",
-                rename.source, rename.from, rename.to
-            );
-        }
-    }
-    if !result.renames.is_empty() {
-        let _ = writeln!(
-            header,
-            "--\n-- Imports renamed to the module they resolve to:"
-        );
-        for rename in &result.renames {
-            let _ = writeln!(
-                header,
-                "--   {}: {} -> {}",
-                rename.importer, rename.from, rename.to
-            );
-        }
-    }
-    if !result.builtin_definitions.is_empty() {
-        let _ = writeln!(
-            header,
-            "--\n-- Definitions of built-in types commented out (/* */ in the module text):\n\
-             --   These modules are written in 1988 ASN.1 (X.208), which has no UniversalString, BMPString or\n\
-             --   UTF8String, so they define them with the universal tag a later edition gave the type, e.g.\n\
-             --   UniversalString ::= [UNIVERSAL 28] IMPLICIT OCTET STRING. In current ASN.1 these are built-in\n\
-             --   types: their names are reserved words (X.680 12.38) that no type reference may be (12.2.2), and\n\
-             --   no module may assign universal tags (31.2.5), so a compiler rejects the definition. The built-in\n\
-             --   type is encoded alike. Only a definition with exactly the type's own tag is commented out, as\n\
-             --   RFC 5280's PKIX1Implicit88 says to do \"if 'new' types are supported\"; imports of it are too."
-        );
-        for definition in &result.builtin_definitions {
-            let _ = writeln!(header, "--   {}: {}", definition.module, definition.name);
-        }
-        for import in &result.builtin_imports {
-            let _ = writeln!(
-                header,
-                "--   {}: import of {} from {}",
-                import.importer, import.name, import.from
-            );
-        }
-    }
-    if !result.arcs.is_empty() {
-        let _ = writeln!(header, "--\n-- Object identifier arcs that had no number:");
-        for fill in &result.arcs {
-            let sites: Vec<String> = fill
-                .sites
-                .iter()
-                .map(|(module, written)| format!("{module} ({written})"))
-                .collect();
-            let _ = writeln!(
-                header,
-                "--   {}: {}, {}, in {}",
-                fill.key,
-                fill.arc,
-                arc_origin(&fill.origin),
-                sites.join(", ")
-            );
-        }
-    }
-    if !result.warnings.is_empty() {
-        let _ = writeln!(
-            header,
-            "--\n-- Left as written, though a compiler may reject it:"
-        );
-        for warning in &result.warnings {
-            let _ = writeln!(header, "--   {warning} ({})", fixed_by(warning));
-        }
-    }
-    if !result.cycles.is_empty() {
-        let _ = writeln!(header, "--\n-- Import cycles (order approximate):");
-        for cycle in &result.cycles {
-            let _ = writeln!(header, "--   {}", cycle.join(" -> "));
-        }
-    }
-    header
-}
-
 /// The subdirectory of the output that holds one `<Name>.asn` per module.
 const MODULES_DIR: &str = "modules";
 
-fn write_out(dir: &Path, result: &Closure, header: &str) -> Result<(), String> {
+fn write_out(dir: &Path, result: &Closure, combined: &str) -> Result<(), String> {
     let write = |name: &str, contents: &str| {
         let path = dir.join(name);
         std::fs::write(&path, contents)
@@ -391,7 +270,6 @@ fn write_out(dir: &Path, result: &Closure, header: &str) -> Result<(), String> {
     std::fs::create_dir_all(&modules)
         .map_err(|error| format!("cannot create {}: {error}", modules.display()))?;
     let mut table = String::new();
-    let mut combined = header.to_owned();
     for module in &result.modules {
         write(
             &format!("{MODULES_DIR}/{}.asn", module.name),
@@ -404,8 +282,7 @@ fn write_out(dir: &Path, result: &Closure, header: &str) -> Result<(), String> {
             module.role.as_str(),
             module.source
         );
-        let _ = write!(combined, "\n{}\n", module.text);
     }
     write("modules.tsv", &table)?;
-    write("combined.asn", &combined)
+    write("combined.asn", combined)
 }

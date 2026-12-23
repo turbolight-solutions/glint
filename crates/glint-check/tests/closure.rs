@@ -6,13 +6,15 @@
 )]
 
 use glint_check::{
-    ArcOrigin, Closure, ClosureInput, ClosureOptions, FIRST_AUTO_ARC, OidKey, Problem, Rename,
-    Role, Warning, closure,
+    ArcFill, ArcOrigin, BuiltinDefinition, BuiltinImport, Closure, ClosureInput, ClosureModule,
+    ClosureOptions, FIRST_AUTO_ARC, ModuleRename, OidKey, Problem, Rename, Role, Warning, closure,
+    combined_file,
 };
 use glint_corpus::{
     Corpus, CorpusData, CorpusProvider, EmptyCorpus, Exports, ModuleRecord, ModuleSource,
     OidAssignment, ParseStatus, SourceKind, SyntaxEra,
 };
+use glint_syntax::{ParseOptions, Severity, ast, parse_source_with};
 
 fn record(rfc: u32, text: &str) -> ModuleRecord {
     let name = text.split_whitespace().next().unwrap().to_owned();
@@ -271,7 +273,7 @@ fn definitions_of_built_in_string_types_and_their_imports_are_commented_out() {
     assert!(
         explicit.contains(
             "/* UniversalString ::= [UNIVERSAL 28] IMPLICIT OCTET STRING */ -- built in since ASN.1:1994; \
-             see the header of combined.asn -- -- defined in ASN.1:1993"
+             see the header of the combined file -- -- defined in ASN.1:1993"
         ),
         "{explicit}"
     );
@@ -749,4 +751,173 @@ fn a_corpus_input_keeps_the_identifier_the_corpus_evaluated() {
             to: "Cyc".to_owned(),
         })]
     );
+}
+
+/// The syntax errors (not warnings) of `text`, and a line when it does not hold exactly `modules` modules.
+fn parse_failures(text: &str, modules: usize) -> Vec<String> {
+    let parse = parse_source_with(text, ParseOptions::corpus());
+    let found = ast::SourceFile::cast(parse.syntax())
+        .unwrap()
+        .modules()
+        .count();
+    let mut failures: Vec<String> =
+        glint_sema::without_legacy_name_errors(parse.errors(), &parse.syntax())
+            .iter()
+            .filter(|e| e.severity == Severity::Error)
+            .map(|e| format!("{e:?}"))
+            .collect();
+    if found != modules {
+        failures.push(format!("{found} modules, not {modules}"));
+    }
+    failures
+}
+
+#[test]
+fn the_combined_file_has_a_header_and_every_module_dependencies_first() {
+    let corpus = corpus(vec![record(1, BASE)]);
+    let result = run(&[input(MIDDLE)], &corpus, AS_WRITTEN);
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        combined_file(&result, "2026-11-05.0123abcd"),
+        format!(
+            "-- Import closure of input.asn\n-- glint {version}, corpus data 2026-11-05.0123abcd\n--\n\
+             -- Modules, dependencies first:\n--   Base  dependency  rfc1#Base\n--   Middle  input  input.asn\n\
+             \n{BASE}\n\n{MIDDLE}\n"
+        )
+    );
+}
+
+#[test]
+fn warnings_in_the_combined_file_stay_in_its_comments() {
+    // Each kind of warning: a `--` in one would end the comment (X.680 12.6.3) and leave the rest to be read as ASN.1.
+    let corpus = corpus(vec![
+        record(1, BASE),
+        record(
+            2,
+            "Isis { 1 2 9 } DEFINITIONS ::= BEGIN id-isis OBJECT IDENTIFIER ::= { 1 2 9 TBD } END",
+        ),
+    ]);
+    let top = "Top { 1 2 TBD } DEFINITIONS ::= BEGIN IMPORTS T FROM Old-Base { 1 2 3 } id-isis FROM Isis { 1 2 9 };
+UTF8String ::= [UNIVERSAL 12] IMPLICIT OCTET STRING
+V ::= T END";
+    let result = run(&[input(top)], &corpus, AS_WRITTEN);
+    assert_eq!(result.warnings.len(), 4, "{:?}", result.warnings);
+    let combined = combined_file(&result, "build");
+    assert_eq!(
+        parse_failures(&combined, 3),
+        Vec::<String>::new(),
+        "{combined}"
+    );
+    for option in ["rename", "renumber", "builtin-strings"] {
+        assert!(
+            combined.contains(&format!("the {option} option")),
+            "{combined}"
+        );
+    }
+}
+
+#[test]
+fn an_input_label_cannot_leave_the_comments_of_the_combined_file() {
+    for label in [
+        "a--b.asn",
+        "a---b.asn",
+        "a-- Evil DEFINITIONS ::= BEGIN END",
+        "a\nEvil DEFINITIONS ::= BEGIN END",
+        "a\rEvil DEFINITIONS ::= BEGIN END",
+        "a\u{b}Evil DEFINITIONS ::= BEGIN END",
+        "a\u{c}Evil DEFINITIONS ::= BEGIN END",
+        "a\u{85}Evil DEFINITIONS ::= BEGIN END",
+        "a\u{2028}Evil DEFINITIONS ::= BEGIN END",
+    ] {
+        let result = run(
+            &[ClosureInput::Text {
+                label: label.to_owned(),
+                text: BASE.to_owned(),
+            }],
+            &corpus(Vec::new()),
+            AS_WRITTEN,
+        );
+        let combined = combined_file(&result, "build");
+        assert_eq!(
+            parse_failures(&combined, 1),
+            Vec::<String>::new(),
+            "{combined}"
+        );
+        let header = combined.strip_suffix(&format!("\n{BASE}\n")).unwrap();
+        assert!(
+            header.lines().all(|line| line.starts_with("--")
+                && !line[2..].contains("--")
+                && !line.contains(|c: char| c.is_control() || c == '\u{2028}')),
+            "{header:?}"
+        );
+    }
+}
+
+#[test]
+fn the_header_of_the_combined_file_reports_every_rewrite_warning_and_cycle() {
+    let site = |module: &str, written: &str| (module.to_owned(), written.to_owned());
+    let rename = |importer: &str, from: &str, to: &str| Rename {
+        importer: importer.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    let result = Closure {
+        modules: vec![ClosureModule {
+            name: "Top".to_owned(),
+            role: Role::Input,
+            source: "top.asn".to_owned(),
+            text: BASE.to_owned(),
+        }],
+        module_renames: vec![ModuleRename {
+            source: "rfc1#Base".to_owned(),
+            from: "Base".to_owned(),
+            to: "Base-rfc1".to_owned(),
+        }],
+        builtin_definitions: vec![BuiltinDefinition {
+            module: "Old".to_owned(),
+            name: "BMPString".to_owned(),
+        }],
+        builtin_imports: vec![BuiltinImport {
+            importer: "Top".to_owned(),
+            name: "BMPString".to_owned(),
+            from: "Old".to_owned(),
+        }],
+        renames: vec![rename("Top", "Draft-Base", "Base")],
+        arcs: vec![
+            ArcFill {
+                key: OidKey::Module("Top".to_owned()),
+                arc: 7,
+                origin: ArcOrigin::Copied {
+                    from: "rfc2#Top".to_owned(),
+                },
+                sites: vec![site("Top", "TBD"), site("Other", "TBD1")],
+            },
+            ArcFill {
+                key: OidKey::Value("id-x".to_owned()),
+                arc: FIRST_AUTO_ARC,
+                origin: ArcOrigin::AutoAssigned,
+                sites: vec![site("Top", "TBD2")],
+            },
+        ],
+        cycles: vec![vec!["A".to_owned(), "B".to_owned()]],
+        warnings: vec![
+            Warning::ImportName(rename("Top", "Older-Base", "Base")),
+            Warning::Placeholder {
+                key: OidKey::Module("Top".to_owned()),
+                sites: vec![site("Top", "TBD")],
+            },
+            Warning::PublishedPlaceholder {
+                key: OidKey::Value("id-isis".to_owned()),
+                document: "rfc1142".to_owned(),
+                sites: vec![site("Isis", "TBD")],
+            },
+            Warning::BuiltinString(BuiltinDefinition {
+                module: "Old".to_owned(),
+                name: "UTF8String".to_owned(),
+            }),
+        ],
+    };
+    // The version of the code is not part of what this pins.
+    let combined = combined_file(&result, "build").replace(env!("CARGO_PKG_VERSION"), "[version]");
+    insta::assert_snapshot!(combined);
 }
