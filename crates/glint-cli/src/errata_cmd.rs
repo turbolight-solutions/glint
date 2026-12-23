@@ -638,7 +638,7 @@ fn queue(
     if !skipped.is_empty() {
         println!(
             "{} feed entries skipped as malformed, in scope or of an unknown RFC (decide them by hand at \
-             https://www.rfc-editor.org/errata/eidID):",
+             https://www.rfc-editor.org/errata/eid<ID>):",
             skipped.len()
         );
         for m in skipped {

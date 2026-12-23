@@ -26,6 +26,17 @@ mentions=$(grep -E '^@[A-Za-z0-9-]+(/[A-Za-z0-9._-]+)?$' MAINTAINERS | tr '\n' '
 digest=$(sed -E 's/ \([0-9]+ RFCs in scope\)//' "$queue_file" | sha256sum | cut -c1-16)
 marker="<!-- errata-queue: $digest -->"
 
+# A Markdown link to the page of each erratum the queue lists. Only the RFC and erratum numbers are taken from the queue,
+# so no text of the feed reaches the issue outside the code block. A skipped entry without an erratum id has no link.
+links() {
+  local url="https://www.rfc-editor.org/errata/eid"
+  sed -nE \
+    -e "s~^  rfc([0-9]+) ([0-9]+)[ :].*~- [RFC \1, erratum \2]($url\2)~p" \
+    -e "s~^  erratum ([0-9]+) \(rfc([0-9]+)\):.*~- [RFC \2, erratum \1]($url\1)~p" \
+    -e "s~^  erratum ([0-9]+):.*~- [Erratum \1]($url\1)~p" \
+    "$queue_file"
+}
+
 issue=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
   --jq "map(select(.title == \"$title\")) | first | .number // empty")
 
@@ -52,8 +63,14 @@ body=$(mktemp)
   cat "$queue_file"
   echo '```'
   echo
-  echo "Errata pages: https://www.rfc-editor.org/errata/eidID. This issue is updated by \`.github/workflows/data.yml\`"
-  echo "and closed when the list is empty."
+  page_links=$(links)
+  if [ -n "$page_links" ]; then
+    echo "Errata pages:"
+    echo
+    echo "$page_links"
+    echo
+  fi
+  echo "This issue is updated by \`.github/workflows/data.yml\` and closed when the list is empty."
 } > "$body"
 
 if [ -z "$issue" ]; then
