@@ -56,9 +56,10 @@ fn comment_text(text: &str) -> String {
     out
 }
 
-/// What fixes `warning`. The options are named without their `--`, which would end the comment.
-fn remedy(warning: &Warning) -> &'static str {
-    match warning {
+/// What fixes `warning`; nothing does a missing module, which has a notice of its own. The options are named without their `--`, which would end the comment.
+fn remedy(warning: &Warning) -> Option<&'static str> {
+    Some(match warning {
+        Warning::Missing(_) => return None,
         Warning::ImportName(_) => "the rename option renames the import",
         Warning::Placeholder { .. } => "the renumber option gives it a number",
         Warning::PublishedPlaceholder { .. } => {
@@ -66,11 +67,30 @@ fn remedy(warning: &Warning) -> &'static str {
              drafts and input files only"
         }
         Warning::BuiltinString(_) => "the builtin-strings option comments it out",
-    }
+    })
 }
 
 fn header(closure: &Closure, build: &str) -> String {
     let mut out = Comments::default();
+    let missing: Vec<&Warning> = closure
+        .warnings
+        .iter()
+        .filter(|w| matches!(w, Warning::Missing(_)))
+        .collect();
+    let left_as_written: Vec<String> = closure
+        .warnings
+        .iter()
+        .filter_map(|warning| Some(format!("{warning} ({})", remedy(warning)?)))
+        .collect();
+    if !missing.is_empty() {
+        out.line("INCOMPLETE: these modules are imported but were not found, so a compiler will probably reject the file:");
+        for import in missing {
+            out.item(&import.to_string());
+        }
+        out.line("If a missing module is published, please report its canonical URL (where its publisher hosts it) to the Glint");
+        out.line("maintainers or at https://github.com/turbolight-solutions/glint/issues/ so that it can be added.");
+        out.line("");
+    }
     let labels: Vec<&str> = closure
         .modules
         .iter()
@@ -124,10 +144,10 @@ fn header(closure: &Closure, build: &str) -> String {
             ));
         }
     }
-    if !closure.warnings.is_empty() {
+    if !left_as_written.is_empty() {
         out.section("Left as written, though a compiler may reject it:");
-        for warning in &closure.warnings {
-            out.item(&format!("{warning} ({})", remedy(warning)));
+        for warning in &left_as_written {
+            out.item(warning);
         }
     }
     if !closure.cycles.is_empty() {

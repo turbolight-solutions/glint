@@ -11,8 +11,8 @@ mod source;
 
 pub use closure::{
     ArcFill, ArcOrigin, BuiltinDefinition, BuiltinImport, Closure, ClosureInput, ClosureModule,
-    ClosureOptions, FIRST_AUTO_ARC, ModuleRename, OidKey, Problem, Rename, Role, Warning, closure,
-    written_sites,
+    ClosureOptions, FIRST_AUTO_ARC, MissingImport, ModuleRename, OidKey, Problem, Rename, Role,
+    Warning, closure, written_sites,
 };
 pub use closure_text::combined_file;
 pub use config::{Config, ConfigError, ExamplesConfig, SeveritySetting};

@@ -149,6 +149,7 @@ pub fn run(args: &Args) -> ExitCode {
         rename: args.rename,
         renumber: args.renumber,
         builtin_strings: args.builtin_strings,
+        allow_missing: false,
     };
     let result = match closure(&inputs, &corpus, &pins, rewrites) {
         Ok(result) => result,
@@ -199,6 +200,7 @@ fn check_out_dir(dir: &Path) -> Result<(), String> {
 /// The option that fixes `warning`, or what does when no option does.
 fn fixed_by(warning: &Warning) -> &'static str {
     match warning {
+        Warning::Missing(_) => "the set is incomplete without it",
         Warning::ImportName(_) => "--rename renames the import",
         Warning::Placeholder { .. } => "--renumber gives it a number",
         Warning::PublishedPlaceholder { .. } => {
