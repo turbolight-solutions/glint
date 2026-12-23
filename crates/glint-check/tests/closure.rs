@@ -7,8 +7,8 @@
 
 use glint_check::{
     ArcFill, ArcOrigin, BuiltinDefinition, BuiltinImport, Closure, ClosureInput, ClosureModule,
-    ClosureOptions, FIRST_AUTO_ARC, ModuleRename, OidKey, Problem, Rename, Role, Warning, closure,
-    combined_file,
+    ClosureOptions, FIRST_AUTO_ARC, MissingImport, ModuleRename, OidKey, Problem, Rename, Role,
+    Warning, closure, combined_file,
 };
 use glint_corpus::{
     Corpus, CorpusData, CorpusProvider, EmptyCorpus, Exports, ModuleRecord, ModuleSource,
@@ -56,6 +56,7 @@ const AS_WRITTEN: ClosureOptions = ClosureOptions {
     rename: false,
     renumber: false,
     builtin_strings: false,
+    allow_missing: false,
 };
 const RENAME: ClosureOptions = ClosureOptions {
     rename: true,
@@ -63,6 +64,10 @@ const RENAME: ClosureOptions = ClosureOptions {
 };
 const RENUMBER: ClosureOptions = ClosureOptions {
     renumber: true,
+    ..AS_WRITTEN
+};
+const ALLOW_MISSING: ClosureOptions = ClosureOptions {
+    allow_missing: true,
     ..AS_WRITTEN
 };
 const BUILTIN_STRINGS: ClosureOptions = ClosureOptions {
@@ -654,11 +659,11 @@ fn every_missing_import_is_named_with_its_identifier_and_importers() {
     .unwrap_err();
     assert_eq!(
         problems,
-        [Problem::Missing {
+        [Problem::Missing(MissingImport {
             name: "Gone".to_owned(),
             identifier: Some("{ 1 9 9 }".to_owned()),
             importers: vec!["A".to_owned(), "B".to_owned()],
-        }]
+        })]
     );
     assert_eq!(
         problems[0].to_string(),
@@ -920,4 +925,411 @@ fn the_header_of_the_combined_file_reports_every_rewrite_warning_and_cycle() {
     // The version of the code is not part of what this pins.
     let combined = combined_file(&result, "build").replace(env!("CARGO_PKG_VERSION"), "[version]");
     insta::assert_snapshot!(combined);
+}
+
+fn context(text: &str) -> ClosureInput {
+    ClosureInput::Context {
+        label: "input.asn".to_owned(),
+        text: text.to_owned(),
+    }
+}
+
+/// Name, role and source of every module.
+fn rows(result: &Closure) -> Vec<(&str, Role, &str)> {
+    result
+        .modules
+        .iter()
+        .map(|m| (m.name.as_str(), m.role, m.source.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_context_module_is_written_only_when_an_input_needs_it() {
+    let result = run(
+        &[
+            input("Top DEFINITIONS ::= BEGIN IMPORTS T FROM Base; V ::= T END"),
+            context("Base DEFINITIONS ::= BEGIN T ::= BOOLEAN END"),
+            context("Unused DEFINITIONS ::= BEGIN IMPORTS X FROM Gone; Y ::= X END"),
+        ],
+        // The document's own Base wins over a published module of that name.
+        &corpus(vec![record(1, BASE)]),
+        AS_WRITTEN,
+    );
+    assert_eq!(
+        rows(&result),
+        [
+            ("Base", Role::Dependency, "input.asn"),
+            ("Top", Role::Input, "input.asn")
+        ]
+    );
+    assert!(text_of(&result, "Base").contains("BOOLEAN"));
+}
+
+#[test]
+fn a_corpus_input_takes_the_modules_of_its_own_document() {
+    // Two documents can give their modules one identifier: RFC 3280 and RFC 5280 for PKIX1Explicit88, RFC 5911 and
+    // RFC 5912 for AlgorithmInformation-2009.
+    let corpus = corpus(vec![
+        record(
+            3280,
+            "Implicit { 1 2 19 } DEFINITIONS ::= BEGIN IMPORTS T FROM Explicit { 1 2 18 }; U ::= T END",
+        ),
+        record(
+            3280,
+            "Explicit { 1 2 18 } DEFINITIONS ::= BEGIN T ::= INTEGER END",
+        ),
+        record(
+            5280,
+            "Explicit { 1 2 18 } DEFINITIONS ::= BEGIN T ::= BOOLEAN END",
+        ),
+        record(
+            3280,
+            "Unused { 1 2 20 } DEFINITIONS ::= BEGIN X ::= NULL END",
+        ),
+    ]);
+    let result = run(&[ClosureInput::Corpus { record: 0 }], &corpus, AS_WRITTEN);
+    assert_eq!(
+        rows(&result),
+        [
+            ("Explicit", Role::Dependency, "rfc3280#Explicit"),
+            ("Implicit", Role::Input, "rfc3280#Implicit")
+        ]
+    );
+}
+
+#[test]
+fn a_dependency_that_imports_a_module_of_the_document_gets_the_documents() {
+    let corpus = corpus(vec![
+        record(
+            1,
+            "Top { 1 2 21 } DEFINITIONS ::= BEGIN IMPORTS U FROM Between { 1 2 22 }; V ::= U END",
+        ),
+        record(
+            1,
+            "Shared { 1 2 23 } DEFINITIONS ::= BEGIN T ::= INTEGER END",
+        ),
+        record(
+            2,
+            "Between { 1 2 22 } DEFINITIONS ::= BEGIN IMPORTS T FROM Shared; U ::= T END",
+        ),
+        // The corpus prefers the module of the later RFC.
+        record(
+            9,
+            "Shared { 1 2 23 } DEFINITIONS ::= BEGIN T ::= BOOLEAN END",
+        ),
+    ]);
+    let result = run(&[ClosureInput::Corpus { record: 0 }], &corpus, AS_WRITTEN);
+    assert_eq!(names(&result), ["Shared", "Between", "Top"]);
+    assert_eq!(result.modules[0].source, "rfc1#Shared");
+}
+
+#[test]
+fn a_pin_wins_over_a_module_of_the_document() {
+    let corpus = corpus(vec![
+        record(
+            1,
+            "Top { 1 2 24 } DEFINITIONS ::= BEGIN IMPORTS T FROM Explicit { 1 2 18 }; V ::= T END",
+        ),
+        record(
+            1,
+            "Explicit { 1 2 18 } DEFINITIONS ::= BEGIN T ::= INTEGER END",
+        ),
+        record(
+            2,
+            "Explicit { 1 2 18 } DEFINITIONS ::= BEGIN T ::= BOOLEAN END",
+        ),
+    ]);
+    let pins = [("Explicit".to_owned(), "rfc2".to_owned())];
+    let result = closure(
+        &[ClosureInput::Corpus { record: 0 }],
+        &corpus,
+        &pins,
+        AS_WRITTEN,
+    )
+    .unwrap();
+    assert_eq!(result.modules[0].source, "rfc2#Explicit");
+}
+
+#[test]
+fn a_document_that_defines_a_name_twice_resolves_each_import_by_identifier() {
+    let corpus = corpus(vec![
+        record(
+            4998,
+            "Top { 1 2 25 } DEFINITIONS ::= BEGIN IMPORTS T FROM ERS { 1 2 26 2 }; V ::= T END",
+        ),
+        record(
+            4998,
+            "ERS { 1 2 26 1 } DEFINITIONS ::= BEGIN T ::= INTEGER END",
+        ),
+        record(
+            4998,
+            "ERS { 1 2 26 2 } DEFINITIONS ::= BEGIN T ::= BOOLEAN END",
+        ),
+    ]);
+    let result = run(&[ClosureInput::Corpus { record: 0 }], &corpus, AS_WRITTEN);
+    assert_eq!(
+        rows(&result),
+        [
+            ("ERS", Role::Dependency, "rfc4998#ERS@1.2.26.2"),
+            ("Top", Role::Input, "rfc4998#Top")
+        ]
+    );
+}
+
+#[test]
+fn a_renamed_module_of_the_inputs_document_is_named_for_that_document() {
+    let corpus = corpus(vec![
+        record(
+            1,
+            "Top { 1 2 27 } DEFINITIONS ::= BEGIN IMPORTS T FROM Base { 1 2 28 } U FROM Between { 1 2 29 }; V ::= T END",
+        ),
+        record(1, "Base { 1 2 28 } DEFINITIONS ::= BEGIN T ::= INTEGER END"),
+        record(
+            2,
+            "Between { 1 2 29 } DEFINITIONS ::= BEGIN IMPORTS T FROM Base { 1 2 3 }; U ::= T END",
+        ),
+        record(3, BASE),
+    ]);
+    let result = run(&[ClosureInput::Corpus { record: 0 }], &corpus, RENAME);
+    assert_eq!(names(&result), ["Base-rfc1", "Base-rfc3", "Between", "Top"]);
+}
+
+#[test]
+fn allowed_missing_imports_are_warnings_and_the_combined_file_says_so_first() {
+    let gone = |importers: &[&str]| MissingImport {
+        name: "Gone".to_owned(),
+        identifier: Some("{ 1 9 9 }".to_owned()),
+        importers: importers.iter().map(|&i| i.to_owned()).collect(),
+    };
+    let result = run(
+        &[
+            input(
+                "A DEFINITIONS ::= BEGIN IMPORTS T FROM Base { 1 2 3 } X FROM Gone { 1 9 9 }; Y ::= X END",
+            ),
+            input("B DEFINITIONS ::= BEGIN IMPORTS X FROM Gone { 1 9 9 } W FROM Lost; Z ::= X END"),
+        ],
+        &corpus(vec![record(1, BASE)]),
+        ALLOW_MISSING,
+    );
+    assert_eq!(names(&result), ["Base", "A", "B"]);
+    let lost = MissingImport {
+        name: "Lost".to_owned(),
+        identifier: None,
+        importers: vec!["B".to_owned()],
+    };
+    assert_eq!(
+        result.warnings,
+        [Warning::Missing(gone(&["A", "B"])), Warning::Missing(lost)]
+    );
+    let combined = combined_file(&result, "build");
+    assert!(
+        combined.starts_with(
+            "-- INCOMPLETE: these modules are imported but were not found, so a compiler will probably reject the file:\n\
+             --   Gone (not found; FROM { 1 9 9 }; imported by A, B)\n\
+             --   Lost (not found; imported by B)\n\
+             -- If a missing module is published, please report its canonical URL (where its publisher hosts it) to the Glint\n\
+             -- maintainers or at https://github.com/turbolight-solutions/glint/issues/ so that it can be added.\n\
+             --\n-- Import closure of input.asn"
+        ),
+        "{combined}"
+    );
+    assert!(!combined.contains("Left as written"), "{combined}");
+    assert_eq!(parse_failures(&combined, 3), Vec::<String>::new());
+}
+
+#[test]
+fn allowing_missing_imports_does_not_allow_two_modules_of_one_name() {
+    let result = closure(
+        &[
+            input("Base { 1 2 30 } DEFINITIONS ::= BEGIN IMPORTS X FROM Gone; END"),
+            input("Top DEFINITIONS ::= BEGIN IMPORTS T FROM Base { 1 2 3 }; END"),
+        ],
+        &corpus(vec![record(1, BASE)]),
+        &[],
+        ALLOW_MISSING,
+    );
+    // The import by identifier brings in the published Base beside the input of that name.
+    let problems = result.unwrap_err();
+    assert!(
+        matches!(problems.as_slice(), [Problem::SameName { name, .. }] if name == "Base"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn renamed_twins_of_the_inputs_document_are_told_apart_by_identifier() {
+    let corpus = corpus(vec![
+        record(
+            4998,
+            "Top { 1 2 25 } DEFINITIONS ::= BEGIN IMPORTS T FROM ERS { 1 2 26 1 } U FROM ERS { 1 2 26 2 }; V ::= T END",
+        ),
+        record(
+            4998,
+            "ERS { 1 2 26 1 } DEFINITIONS ::= BEGIN T ::= INTEGER END",
+        ),
+        record(
+            4998,
+            "ERS { 1 2 26 2 } DEFINITIONS ::= BEGIN U ::= BOOLEAN END",
+        ),
+    ]);
+    let result = run(&[ClosureInput::Corpus { record: 0 }], &corpus, RENAME);
+    assert_eq!(
+        names(&result),
+        ["ERS-rfc4998-1-2-26-1", "ERS-rfc4998-1-2-26-2", "Top"]
+    );
+}
+
+#[test]
+fn two_inputs_of_one_document_are_each_written_once() {
+    let corpus = corpus(vec![
+        record(1, BASE),
+        record(
+            1,
+            "Top { 1 2 31 } DEFINITIONS ::= BEGIN IMPORTS T FROM Base { 1 2 3 }; V ::= T END",
+        ),
+    ]);
+    let inputs = [
+        ClosureInput::Corpus { record: 0 },
+        ClosureInput::Corpus { record: 1 },
+    ];
+    let result = run(&inputs, &corpus, AS_WRITTEN);
+    assert_eq!(
+        rows(&result),
+        [
+            ("Base", Role::Input, "rfc1#Base"),
+            ("Top", Role::Input, "rfc1#Top")
+        ]
+    );
+}
+
+#[test]
+fn a_module_of_the_document_that_cannot_be_read_is_no_problem_unless_imported() {
+    let mut unreadable = record(1, BASE);
+    unreadable.name = "Unreadable".to_owned();
+    unreadable.text = "T ::= INTEGER".to_owned();
+    let corpus = corpus(vec![
+        record(1, "Top { 1 2 32 } DEFINITIONS ::= BEGIN V ::= NULL END"),
+        unreadable,
+    ]);
+    let result = run(&[ClosureInput::Corpus { record: 0 }], &corpus, AS_WRITTEN);
+    assert_eq!(names(&result), ["Top"]);
+}
+
+#[test]
+fn the_combined_file_lists_missing_modules_apart_from_other_warnings() {
+    let result = run(
+        &[input(
+            "A { 1 2 TBD } DEFINITIONS ::= BEGIN IMPORTS X FROM Gone; Y ::= X END",
+        )],
+        &corpus(Vec::new()),
+        ALLOW_MISSING,
+    );
+    let combined = combined_file(&result, "build");
+    assert_eq!(combined.matches("Gone (not found").count(), 1, "{combined}");
+    let (_, left_as_written) = combined.split_once("Left as written").unwrap();
+    assert!(
+        left_as_written.contains("module A has no number"),
+        "{combined}"
+    );
+}
+
+/// RFC 5911 and RFC 5912 each define `Info`, with one identifier.
+fn two_documents_with_one_module() -> Corpus {
+    corpus(vec![
+        record(
+            5911,
+            "Cms { 1 2 41 } DEFINITIONS ::= BEGIN IMPORTS T FROM Info { 1 2 58 } U FROM Algs { 1 2 42 }; V ::= T END",
+        ),
+        record(
+            5911,
+            "Info { 1 2 58 } DEFINITIONS ::= BEGIN T ::= INTEGER END",
+        ),
+        record(
+            5912,
+            "Algs { 1 2 42 } DEFINITIONS ::= BEGIN IMPORTS T FROM Info { 1 2 58 }; U ::= T END",
+        ),
+        record(
+            5912,
+            "Info { 1 2 58 } DEFINITIONS ::= BEGIN T ::= BOOLEAN END",
+        ),
+    ])
+}
+
+#[test]
+fn copies_of_a_module_with_one_identifier_are_written_once() {
+    let corpus = two_documents_with_one_module();
+    let result = run(&[ClosureInput::Corpus { record: 0 }], &corpus, AS_WRITTEN);
+    assert_eq!(
+        rows(&result),
+        [
+            ("Info", Role::Dependency, "rfc5911#Info"),
+            ("Algs", Role::Dependency, "rfc5912#Algs"),
+            ("Cms", Role::Input, "rfc5911#Cms")
+        ]
+    );
+}
+
+#[test]
+fn the_first_input_whose_document_has_a_copy_decides_which_is_written() {
+    let corpus = two_documents_with_one_module();
+    let info = |first: usize, second: usize| {
+        let inputs = [first, second].map(|record| ClosureInput::Corpus { record });
+        let result = run(&inputs, &corpus, AS_WRITTEN);
+        let copies = result.modules.iter().filter(|m| m.name == "Info");
+        copies.map(|m| m.source.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(info(0, 2), ["rfc5911#Info"]);
+    assert_eq!(info(2, 0), ["rfc5912#Info"]);
+}
+
+#[test]
+fn a_pinned_copy_is_the_one_the_whole_set_uses() {
+    let corpus = two_documents_with_one_module();
+    let pins = [("Info".to_owned(), "rfc5912".to_owned())];
+    let inputs = [ClosureInput::Corpus { record: 0 }];
+    let result = closure(&inputs, &corpus, &pins, AS_WRITTEN).unwrap();
+    assert_eq!(names(&result), ["Info", "Algs", "Cms"]);
+    assert_eq!(result.modules[0].source, "rfc5912#Info");
+}
+
+#[test]
+fn a_text_without_an_identifier_stands_in_for_a_module_of_a_corpus_inputs_document() {
+    let corpus = two_documents_with_one_module();
+    let inputs = [
+        input("Info DEFINITIONS ::= BEGIN T ::= NULL END"),
+        ClosureInput::Corpus { record: 0 },
+    ];
+    for options in [AS_WRITTEN, RENAME] {
+        let result = run(&inputs, &corpus, options);
+        assert_eq!(names(&result), ["Info", "Algs", "Cms"]);
+        assert_eq!(result.modules[0].source, "input.asn");
+    }
+}
+
+#[test]
+fn the_document_of_one_input_does_not_decide_a_name_only_import_of_another() {
+    let corpus = corpus(vec![
+        record(
+            2459,
+            "Implicit { 1 2 2 } DEFINITIONS ::= BEGIN IMPORTS T FROM Explicit; U ::= T END",
+        ),
+        record(
+            2459,
+            "Explicit { 1 2 1 } DEFINITIONS ::= BEGIN T ::= INTEGER END",
+        ),
+        record(
+            5280,
+            "Explicit { 1 2 18 } DEFINITIONS ::= BEGIN T ::= BOOLEAN END",
+        ),
+    ]);
+    let result = run(
+        &[
+            input("Mine DEFINITIONS ::= BEGIN IMPORTS T FROM Explicit; V ::= T END"),
+            ClosureInput::Corpus { record: 0 },
+        ],
+        &corpus,
+        RENAME,
+    );
+    assert!(text_of(&result, "Mine").contains("FROM Explicit-rfc5280"));
+    assert!(text_of(&result, "Implicit").contains("FROM Explicit-rfc2459"));
 }

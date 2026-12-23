@@ -2,9 +2,15 @@
 //! (X.680 13.9-13.12, 13.16 f), in dependency order, for a compiler that reads one module per file and looks imports
 //! up by name.
 //!
+//! An import finds the inputs first, then the modules of the importing module's own document, then the rest of the
+//! corpus. Documents can define one module, by name and identifier, more than once (RFC 5911 and RFC 5912 both have
+//! `AlgorithmInformation-2009`): the set has one copy, that of the first input whose document defines the module. A pin
+//! wins over all of these.
+//!
 //! The modules are written as they are, except for the rewrites [`ClosureOptions`] asks for. What such a compiler
 //! cannot take and no option fixes is reported: two modules of one name are a [`Problem`], since one file per name
-//! cannot hold them; anything else is a [`Warning`]. The rewrites, each reported:
+//! cannot hold them; anything else is a [`Warning`]. An import that no module answers is a [`Problem`], or with
+//! `allow_missing` a [`Warning`], and the set is then incomplete. The rewrites, each reported:
 //! - `rename`: two modules of one name that the set needs (RFC 5280's and RFC 2459's `PKIX1Explicit88`) get names
 //!   of their own, and an import that resolves (by its object identifier) to a module of another name is renamed to
 //!   that module, in the `FROM` clause and in `Old.symbol` references.
@@ -47,7 +53,7 @@ pub struct BuiltinImport {
     pub from: String,
 }
 
-/// The rewrites to make; with none, every module is written as it is.
+/// The rewrites to make, and whether the set may be incomplete; with none, every module is written as it is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClosureOptions {
     /// Give modules of one name names of their own, and rename imports to the module their identifier resolves to.
@@ -56,12 +62,36 @@ pub struct ClosureOptions {
     pub renumber: bool,
     /// Comment out 1988 definitions of built-in string types, and the imports of them.
     pub builtin_strings: bool,
+    /// Return the set without the modules that no import finds, each a [`Warning::Missing`], rather than fail.
+    pub allow_missing: bool,
+}
+
+/// An import that no module answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingImport {
+    pub name: String,
+    /// The object identifier in the `FROM` clause, as written.
+    pub identifier: Option<String>,
+    /// The modules that import it.
+    pub importers: Vec<String>,
+}
+
+impl fmt::Display for MissingImport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} (not found", self.name)?;
+        if let Some(identifier) = &self.identifier {
+            write!(f, "; FROM {identifier}")?;
+        }
+        write!(f, "; imported by {})", self.importers.join(", "))
+    }
 }
 
 /// Something in the closure that a compiler which finds imports by name may reject, left as written because the
-/// option that fixes it was not given.
+/// option that fixes it was not given, or because nothing fixes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
+    /// No module answers an import, which `allow_missing` allows: the set is incomplete.
+    Missing(MissingImport),
     /// An import resolves by its identifier to a module of another name (fixed by `rename`).
     ImportName(Rename),
     /// An object identifier arc has no number (fixed by `renumber`): the modules, each with what is written.
@@ -83,6 +113,7 @@ pub enum Warning {
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Missing(import) => import.fmt(f),
             Self::ImportName(rename) => write!(
                 f,
                 "{}: imports {}, which resolves by its identifier to {}; a compiler that finds imports by name \
@@ -124,13 +155,16 @@ pub fn written_sites(sites: &[(String, String)]) -> String {
 /// The first number given to an arc that has none anywhere.
 pub const FIRST_AUTO_ARC: u128 = 10_000;
 
-/// A module to start the closure from.
+/// A module to start the closure from, or one that such a module may import.
 #[derive(Debug, Clone)]
 pub enum ClosureInput {
     /// Module text, and what to call it in reports. It takes the place of a corpus module with its identifier.
     Text { label: String, text: String },
-    /// A corpus module, by its index in the corpus modules.
+    /// A corpus module, by its index in the corpus modules. The other modules of its document are its context.
     Corpus { record: usize },
+    /// Text of other modules of an input text's document. An import of one resolves to it before any corpus module, but
+    /// it is written only when a module of the set imports it, as a dependency.
+    Context { label: String, text: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,12 +276,8 @@ pub struct Closure {
 pub enum Problem {
     /// The input holds no module definition.
     NoModule { input: String },
-    /// No module answers an import.
-    Missing {
-        name: String,
-        identifier: Option<String>,
-        importers: Vec<String>,
-    },
+    /// No module answers an import, and `allow_missing` was not given.
+    Missing(MissingImport),
     /// The set needs two or more modules of one name (fixed by `rename`): their sources.
     SameName { name: String, sources: Vec<String> },
     /// The key has two different numbers in the set or the corpus.
@@ -261,17 +291,7 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoModule { input } => write!(f, "{input}: no module definition"),
-            Self::Missing {
-                name,
-                identifier,
-                importers,
-            } => {
-                write!(f, "{name} (not found")?;
-                if let Some(identifier) = identifier {
-                    write!(f, "; FROM {identifier}")?;
-                }
-                write!(f, "; imported by {})", importers.join(", "))
-            }
+            Self::Missing(import) => import.fmt(f),
             Self::SameName { name, sources } => write!(
                 f,
                 "the set needs {} modules named {name} ({}), and a compiler that finds modules by name takes one",
@@ -293,16 +313,16 @@ impl fmt::Display for Problem {
     }
 }
 
-/// Resolves the imports of `inputs` against `corpus` and returns every module needed, with the rewrites `rewrites`
+/// Resolves the imports of `inputs` against `corpus` and returns every module needed, with the rewrites `options`
 /// asks for, or every reason the set cannot be written. `pins` are `Name -> rfcNNNN | dotted OID`, as for `glint
 /// check --pin`.
 pub fn closure(
     inputs: &[ClosureInput],
     corpus: &dyn CorpusProvider,
     pins: &[(String, String)],
-    rewrites: ClosureOptions,
+    options: ClosureOptions,
 ) -> Result<Closure, Vec<Problem>> {
-    let options = Options {
+    let graph_options = Options {
         pins: pins.iter().cloned().collect(),
         oid_collisions: false,
         resolution_notes: false,
@@ -310,12 +330,13 @@ pub fn closure(
         oid_labels: false,
         ..Options::default()
     };
-    let mut graph = ModuleGraph::new(corpus, &options);
+    let mut graph = ModuleGraph::new(corpus, &graph_options);
     let mut problems = Vec::new();
     let mut labels: HashMap<ModuleId, String> = HashMap::new();
     let mut roots: Vec<ModuleId> = Vec::new();
     // The document of each module of a published document (not an Internet-Draft); input texts are not.
     let mut published: HashMap<ModuleId, String> = HashMap::new();
+    let mut context: Vec<ModuleId> = Vec::new();
     for input in inputs {
         let ClosureInput::Text { label, text } = input else {
             continue;
@@ -334,11 +355,15 @@ pub fn closure(
     }
     // A corpus input is added like a text input, so that it takes the place of other corpus modules with its
     // identifier, and keeps the identifier the corpus evaluated even when its header uses value references.
-    for input in inputs {
-        let ClosureInput::Corpus { record } = input else {
-            continue;
-        };
-        let Some(module) = corpus.modules().get(*record) else {
+    let records: Vec<usize> = inputs
+        .iter()
+        .filter_map(|input| match input {
+            ClosureInput::Corpus { record } => Some(*record),
+            _ => None,
+        })
+        .collect();
+    for &record in &records {
+        let Some(module) = corpus.modules().get(record) else {
             problems.push(Problem::NoModule {
                 input: format!("corpus module {record}"),
             });
@@ -356,10 +381,11 @@ pub fn closure(
             if let Some(loaded) = graph
                 .modules
                 .get_mut(usize::try_from(id.0).unwrap_or(usize::MAX))
-                && loaded.model.name == module.name
-                && loaded.oid.is_none()
             {
-                loaded.oid.clone_from(&module.oid);
+                loaded.document = Some(module.source.document.clone());
+                if loaded.model.name == module.name && loaded.oid.is_none() {
+                    loaded.oid.clone_from(&module.oid);
+                }
             }
             if !module.source.is_draft() {
                 published.insert(id, module.source.document.clone());
@@ -368,8 +394,24 @@ pub fn closure(
             roots.push(id);
         }
     }
+    for input in inputs {
+        let ClosureInput::Context { label, text } = input else {
+            continue;
+        };
+        let parse = parse_source_with(text, ParseOptions::corpus());
+        for id in graph.add_draft(text.clone(), &parse) {
+            labels.insert(id, label.clone());
+            context.push(id);
+        }
+    }
+    // A pin decides which copy the whole set uses, not only the inputs.
+    let pinned = pins
+        .iter()
+        .filter_map(|(name, pin)| graph.pinned_record(name, pin))
+        .collect();
+    graph.use_copies(copies(corpus, pinned, &records));
     graph.resolve_all();
-    redirect_to_inputs(&mut graph, &roots);
+    redirect_to_given_modules(&mut graph, &roots, &context);
     for module in &graph.modules {
         if let Origin::Corpus { record } = module.origin
             && let Some(record) = corpus.modules().get(record)
@@ -380,8 +422,13 @@ pub fn closure(
     }
 
     let walk = Walk::new(&graph, &roots);
-    problems.extend(walk.missing(&graph));
+    let missing = walk.missing(&graph);
     let mut warnings = Vec::new();
+    if options.allow_missing {
+        warnings.extend(missing.into_iter().map(Warning::Missing));
+    } else {
+        problems.extend(missing.into_iter().map(Problem::Missing));
+    }
     let (sites, kept) = split_published(placeholder_sites(&graph, &walk.order), &published);
     warnings.extend(kept.into_iter().map(|((key, document), sites)| {
         Warning::PublishedPlaceholder {
@@ -395,7 +442,7 @@ pub fn closure(
                 .collect(),
         }
     }));
-    let fills = if rewrites.renumber {
+    let fills = if options.renumber {
         match fill_arcs(&graph, &walk.order, &labels, sites) {
             Ok(fills) => fills,
             Err(conflicts) => {
@@ -417,7 +464,7 @@ pub fn closure(
         }));
         Vec::new()
     };
-    if !rewrites.rename {
+    if !options.rename {
         problems.extend(
             same_names(&graph, &walk.order)
                 .into_iter()
@@ -455,7 +502,7 @@ pub fn closure(
             sites,
         });
     }
-    let (names, module_renames) = if rewrites.rename {
+    let (names, module_renames) = if options.rename {
         distinct_names(&graph, &walk.order, &roots, &labels)
     } else {
         (HashMap::new(), Vec::new())
@@ -472,26 +519,26 @@ pub fn closure(
         &graph,
         &walk.order,
         &names,
-        if rewrites.rename {
+        if options.rename {
             &mut edits
         } else {
             &mut dropped
         },
     );
-    if !rewrites.rename {
+    if !options.rename {
         warnings.extend(renames.drain(..).map(Warning::ImportName));
     }
     let (mut builtin_definitions, mut builtin_imports) = builtin_strings(
         &graph,
         &walk.order,
         &names,
-        if rewrites.builtin_strings {
+        if options.builtin_strings {
             &mut edits
         } else {
             &mut dropped
         },
     );
-    if !rewrites.builtin_strings {
+    if !options.builtin_strings {
         warnings.extend(builtin_definitions.drain(..).map(Warning::BuiltinString));
         builtin_imports.clear();
     }
@@ -540,12 +587,54 @@ pub fn closure(
     })
 }
 
-/// Points imports of a corpus module that an input stands for at the input: the same name and identifier, or the
-/// same name when the input has no identifier. Import resolution prefers inputs only for imports made by inputs or
+/// For each corpus module of which the set must use another copy, that copy. Copies have one name and one identifier;
+/// the one to use is a `pinned` module, or else that of the document of the first of `inputs` whose document has one.
+fn copies(
+    corpus: &dyn CorpusProvider,
+    pinned: Vec<usize>,
+    inputs: &[usize],
+) -> HashMap<usize, usize> {
+    let modules = corpus.modules();
+    let of_input_documents = inputs
+        .iter()
+        .filter_map(|&input| modules.get(input))
+        .flat_map(|input| {
+            let of_document = modules
+                .iter()
+                .enumerate()
+                .filter(|(_, module)| module.source.document == input.source.document);
+            of_document.map(|(index, _)| index)
+        });
+    let mut to_use: HashMap<(&str, &Oid), usize> = HashMap::new();
+    for index in pinned.into_iter().chain(of_input_documents) {
+        if let Some(module) = modules.get(index)
+            && let Some(oid) = &module.oid
+        {
+            to_use.entry((&module.name, oid)).or_insert(index);
+        }
+    }
+    modules
+        .iter()
+        .enumerate()
+        .filter_map(|(index, module)| {
+            let copy = *to_use.get(&(module.name.as_str(), module.oid.as_ref()?))?;
+            (copy != index).then_some((index, copy))
+        })
+        .collect()
+}
+
+/// Points imports of a corpus module that an input, or a context text, stands for at that module:
+/// the same name and identifier, or the same name when it has no identifier. An import that a pin sends to a corpus
+/// module goes there rather than to a context module. Import resolution prefers inputs only for imports made by inputs or
 /// by identifier, so a corpus module that imports an input by name alone would otherwise bring in the corpus copy.
-fn redirect_to_inputs(graph: &mut ModuleGraph<'_>, roots: &[ModuleId]) {
+fn redirect_to_given_modules(
+    graph: &mut ModuleGraph<'_>,
+    roots: &[ModuleId],
+    context: &[ModuleId],
+) {
     let inputs: Vec<(String, Option<Oid>, ModuleId)> = roots
         .iter()
+        .chain(context)
         .filter_map(|&id| {
             let module = graph.module(id)?;
             Some((module.model.name.clone(), module.oid.clone(), id))
@@ -568,7 +657,9 @@ fn redirect_to_inputs(graph: &mut ModuleGraph<'_>, roots: &[ModuleId]) {
     }
     for module in &mut graph.modules {
         for import in &mut module.imports {
-            if let Some(input) = import.target.and_then(|t| stands_for.get(&t)) {
+            if let Some(input) = import.target.and_then(|t| stands_for.get(&t))
+                && (import.matched != Matched::Pin || !context.contains(input))
+            {
                 import.target = Some(*input);
             }
         }
@@ -650,7 +741,7 @@ impl Walk {
         }
     }
 
-    fn missing(&self, graph: &ModuleGraph<'_>) -> Vec<Problem> {
+    fn missing(&self, graph: &ModuleGraph<'_>) -> Vec<MissingImport> {
         let mut missing: BTreeMap<String, (Option<String>, Vec<String>)> = BTreeMap::new();
         for &id in &self.order {
             let Some(module) = graph.module(id) else {
@@ -677,7 +768,7 @@ impl Walk {
         }
         missing
             .into_iter()
-            .map(|(name, (identifier, importers))| Problem::Missing {
+            .map(|(name, (identifier, importers))| MissingImport {
                 name,
                 identifier,
                 importers,
@@ -719,19 +810,18 @@ fn same_names(graph: &ModuleGraph<'_>, order: &[ModuleId]) -> BTreeMap<String, V
 /// keeps one module per name. An input keeps its name when it is the only input of that name; every other module
 /// of the name becomes `<Name>-<document>` (`PKIX1Explicit88-rfc2459`), or `<Name>-<document>-<OID arcs>` when the
 /// document defines more than one module of the name (RFC 4998's two `ERS`), so the name never depends on order.
+/// The document of a text is `input`.
 fn distinct_names(
     graph: &ModuleGraph<'_>,
     order: &[ModuleId],
     roots: &[ModuleId],
     labels: &HashMap<ModuleId, String>,
 ) -> (HashMap<ModuleId, String>, Vec<ModuleRename>) {
-    let document_of = |id: ModuleId| match graph.module(id).map(|m| m.origin) {
-        Some(Origin::Corpus { record }) => graph
-            .corpus()
-            .modules()
-            .get(record)
-            .map_or_else(|| "input".to_owned(), |r| r.source.document.clone()),
-        _ => "input".to_owned(),
+    let document_of = |id: ModuleId| {
+        graph
+            .module(id)
+            .and_then(|m| m.document.clone())
+            .unwrap_or_else(|| "input".to_owned())
     };
     let mut taken: HashSet<String> = order.iter().map(|&id| module_name(graph, id)).collect();
     let mut names = HashMap::new();

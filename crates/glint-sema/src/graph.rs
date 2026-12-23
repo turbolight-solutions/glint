@@ -83,6 +83,8 @@ pub struct LoadedModule {
     pub id: ModuleId,
     pub source: SourceId,
     pub origin: Origin,
+    /// The document the module is from, whose modules an import by name alone finds first.
+    pub document: Option<String>,
     pub node: ast::Module,
     pub model: ModuleModel,
     pub oid: Option<Oid>,
@@ -133,6 +135,7 @@ pub struct ModuleGraph<'c> {
     pub units: Vec<SourceUnit>,
     pub modules: Vec<LoadedModule>,
     corpus_loaded: HashMap<usize, ModuleId>,
+    copies: HashMap<usize, usize>,
     resolved_up_to: usize,
     builtin: Option<ModuleId>,
 }
@@ -158,6 +161,7 @@ impl<'c> ModuleGraph<'c> {
             units: Vec::new(),
             modules: Vec::new(),
             corpus_loaded: HashMap::new(),
+            copies: HashMap::new(),
             resolved_up_to: 0,
             builtin: None,
         }
@@ -200,6 +204,12 @@ impl<'c> ModuleGraph<'c> {
         self.module(module)?.model.symbols.get(index)
     }
 
+    /// Makes an import that finds a corpus module (a key, an index into the corpus modules) load another copy of that
+    /// module (the value) instead. A pin still loads the module it names. Call before [`Self::resolve_all`].
+    pub fn use_copies(&mut self, copies: HashMap<usize, usize>) {
+        self.copies = copies;
+    }
+
     /// Adds the modules of an already parsed draft block and returns their ids.
     pub fn add_draft(&mut self, text: String, parse: &Parse) -> Vec<ModuleId> {
         self.add_unit(Origin::Draft, text, parse)
@@ -219,6 +229,15 @@ impl<'c> ModuleGraph<'c> {
             root,
             syntax_errors,
         });
+        let document = match origin {
+            Origin::Corpus { record } => self
+                .corpus
+                .modules()
+                .get(record)
+                .map(|r| r.source.document.clone()),
+            Origin::Draft => self.options.home_document.clone(),
+            Origin::Builtin => None,
+        };
         let mut ids = Vec::new();
         for node in file.modules() {
             let Some(model) = ModuleModel::build(&node) else {
@@ -239,6 +258,7 @@ impl<'c> ModuleGraph<'c> {
                 id,
                 source,
                 origin,
+                document: document.clone(),
                 node,
                 model,
                 oid,
@@ -264,6 +284,12 @@ impl<'c> ModuleGraph<'c> {
             .or_else(|| ids.first().copied())?;
         self.corpus_loaded.insert(record, id);
         Some(id)
+    }
+
+    /// Loads the corpus module that an import finds, or the copy to use in its place.
+    fn load_imported(&mut self, record: usize) -> Option<ModuleId> {
+        let record = self.copies.get(&record).copied().unwrap_or(record);
+        self.load_corpus_module(record)
     }
 
     /// Loads the corpus modules whose text looks like it defines `name`, the most recent first, and returns how many
@@ -333,15 +359,7 @@ impl<'c> ModuleGraph<'c> {
         let importer_origin = importer.origin;
         let importer_oid = importer.oid.clone();
         let importer_name = importer.model.name.clone();
-        let importer_document = match importer_origin {
-            Origin::Corpus { record } => self
-                .corpus
-                .modules()
-                .get(record)
-                .map(|r| r.source.document.clone()),
-            Origin::Draft => self.options.home_document.clone(),
-            Origin::Builtin => None,
-        };
+        let importer_document = importer.document.clone();
 
         let assigned_oid = match &clause.assigned {
             Some((AssignedId::Oid { group }, _)) => {
@@ -397,7 +415,7 @@ impl<'c> ModuleGraph<'c> {
                     };
                 }
                 Some(Candidate::Corpus(record)) => {
-                    let target = self.load_corpus_module(record);
+                    let target = self.load_imported(record);
                     return ResolvedImport {
                         target,
                         matched: if clause.selection.is_some() {
@@ -452,7 +470,7 @@ impl<'c> ModuleGraph<'c> {
         let chosen = same_document.or_else(|| preferred(self.corpus, &candidates));
         match chosen {
             Some(record) => {
-                let target = self.load_corpus_module(record);
+                let target = self.load_imported(record);
                 ResolvedImport {
                     target,
                     matched: Matched::NameOnly,
@@ -471,7 +489,7 @@ impl<'c> ModuleGraph<'c> {
 
     /// `pin` is a document id (`rfcNNNN`, `X.509`) or the dotted OID of the module. A document that defines
     /// several modules of the name needs the OID form to say which.
-    fn pinned_record(&self, name: &str, pin: &str) -> Option<usize> {
+    pub fn pinned_record(&self, name: &str, pin: &str) -> Option<usize> {
         let by_name = self.corpus.by_name(name);
         let matching: Vec<usize> = if let Ok(oid) = pin.parse::<Oid>() {
             by_name
