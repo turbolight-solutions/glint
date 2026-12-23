@@ -112,8 +112,8 @@ impl fmt::Display for Warning {
     }
 }
 
-/// `Module (TBD), Other (TBD1)`.
-fn written_sites(sites: &[(String, String)]) -> String {
+/// Modules, each with what is written for its arc: `Module (TBD), Other (TBD1)`.
+pub fn written_sites(sites: &[(String, String)]) -> String {
     let sites: Vec<String> = sites
         .iter()
         .map(|(module, written)| format!("{module} ({written})"))
@@ -181,6 +181,15 @@ pub enum ArcOrigin {
         from: String,
     },
     AutoAssigned,
+}
+
+impl fmt::Display for ArcOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Copied { from } => write!(f, "copied from {from}"),
+            Self::AutoAssigned => f.write_str("auto-assigned"),
+        }
+    }
 }
 
 /// A number given to the placeholder arcs of one key.
@@ -802,7 +811,7 @@ fn builtin_strings(
             comment_out(
                 edits.entry(id).or_default(),
                 range,
-                "built in since ASN.1:1994; see the header of combined.asn",
+                "built in since ASN.1:1994; see the header of the combined file",
             );
             removed.entry(id).or_default().push(name.to_owned());
             definitions.push(BuiltinDefinition {

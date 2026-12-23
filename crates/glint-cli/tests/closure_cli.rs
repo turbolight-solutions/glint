@@ -258,9 +258,11 @@ fn without_renumber_a_placeholder_arc_is_left_with_a_warning() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    let warning = "OID: module Top has no number for its last arc in Top (TBD) (--renumber gives it a number)";
+    let warning = "OID: module Top has no number for its last arc in Top (TBD)";
     assert!(
-        stderr.contains(&format!("glint: warning: {warning}")),
+        stderr.contains(&format!(
+            "glint: warning: {warning} (--renumber gives it a number)"
+        )),
         "{stderr}"
     );
     assert_eq!(
@@ -268,7 +270,12 @@ fn without_renumber_a_placeholder_arc_is_left_with_a_warning() {
         PLACEHOLDER
     );
     let combined = std::fs::read_to_string(out.join("combined.asn")).unwrap();
-    assert!(combined.contains(&format!("--   {warning}")), "{combined}");
+    assert!(
+        combined.contains(&format!(
+            "--   {warning} (the renumber option gives it a number)"
+        )),
+        "{combined}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
