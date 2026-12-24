@@ -139,6 +139,12 @@ impl Glint {
             .map_err(|e| js_error(&e))
     }
 
+    /// How a search that is still being typed can go on: `{ found, completions: [query] }`.
+    #[wasm_bindgen(js_name = completeQuery)]
+    pub fn complete_query(&self, query: &str) -> String {
+        json(&self.service.complete_query(query))
+    }
+
     /// Where tokens of a corpus module are in its document's text; `request` is
     /// `{ source, module, oid?, first, last, format? }`.
     pub fn locate(&self, request: &str) -> Result<String, JsError> {

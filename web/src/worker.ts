@@ -133,6 +133,8 @@ async function answer(method: string, args: unknown[]): Promise<string> {
       return g.oid(String(args[0]), Array.isArray(args[1]) ? args[1].map(String) : []);
     case "search":
       return g.search(JSON.stringify(args[0]));
+    case "completeQuery":
+      return g.completeQuery(String(args[0]));
     case "locate":
       await documents;
       return g.locate(JSON.stringify(args[0]));

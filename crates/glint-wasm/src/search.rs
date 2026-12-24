@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use glint_check::{SearchError, SearchResults, search};
+use glint_check::{Completions, SearchError, SearchResults, complete_query, search};
 use glint_corpus::{CorpusProvider, ModuleRecord};
 use glint_extract::{BlockKind, module_slices};
 use glint_syntax::lex;
@@ -84,6 +84,11 @@ impl Service {
             &request.query,
             definition,
         )?)
+    }
+
+    /// How `query`, which is still being typed, can go on. Without a corpus there is nothing to offer.
+    pub fn complete_query(&self, query: &str) -> Completions {
+        complete_query(self.search_index(), self.corpus(), query)
     }
 
     /// Finds tokens of a corpus module in the text that its document opens as. The module may have been extracted from

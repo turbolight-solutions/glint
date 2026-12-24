@@ -144,6 +144,18 @@ describe("search page", () => {
     await vi.waitFor(() => expect(call.mock.calls[1]?.[1]).toEqual([{ query: "WITH SYNTAX" }]));
   });
 
+  it("completes what is typed, and searches for the choice", async () => {
+    const call = useBackend((method) => (method === "completeQuery" ? { found: false, completions: ["WITH", "WITH SYNTAX"] } : results({ query: "WITH SYNTAX" })));
+    page.show({ q: "" });
+    box().value = "WIT";
+    box().dispatchEvent(new InputEvent("input", { inputType: "insertText" }));
+    await vi.waitFor(() => expect(root.querySelectorAll("[role=option]")).toHaveLength(2));
+    root.querySelectorAll<HTMLElement>("[role=option]")[1]?.click();
+    await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("search", [{ query: "WITH SYNTAX" }], expect.anything()));
+    expect(box().value).toBe("WITH SYNTAX");
+    expect(parseHash(window.location.hash)).toMatchObject({ view: "search", q: "WITH SYNTAX" });
+  });
+
   it("offers the spelling the corpus has", async () => {
     useBackend((_method, [request]) => ((request as { query: string }).query === "ATTRIBUTE" ? NAMED : results({ query: "attribute", suggestions: ["ATTRIBUTE"] })));
     open("#search?q=attribute");

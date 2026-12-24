@@ -485,6 +485,8 @@ The search covers the modules of the corpus, not the prose of documents or ASN.1
 
 The index is built from `corpus.json` at the first search, not stored in it: reading every module and resolving its names takes a fraction of a second.
 
+While a query is typed, the Search page completes its last word with the words that follow the ones before it in the corpus, ignoring capitalization, from the start of the word only. A keyword also brings up to three keywords after it, so `WIT` offers `WITH SYNTAX`; one that never stands without the next is offered only with it (`ENCODED BY`). At most 10 are offered, the most frequent first.
+
 ### Config file (`glint.toml`)
 
 ```toml
@@ -529,6 +531,7 @@ Every line of the header of `combined.asn` is an ASN.1 comment, whatever it quot
 | `module(source, name, oid?)` | `oid` picks one of several modules of that name in the source | Module text and metadata |
 | `oid(dotted)` | — | Labels, assignments of this OID and its children across the corpus |
 | `search(query, definition?)` | `definition` is the `{ source, name, oid? }` of the module whose definition of the name to narrow to | `{ query, tokens, narrowed_to, definitions[], matches: { total, modules[] }, undetermined: { total, modules[] }, suggestions[] }`; the same as `glint corpus search --format json` |
+| `completeQuery(query)` | How a search that is still being typed can go on (see "Corpus search") | `{ found, completions: [query] }`; `found` when the corpus has the query as it is |
 | `locate` | `{ source, module, oid?, first, last, format? }`, with the numbers of tokens in a corpus module | `{ span }`: where they are in the document's text or RFCXML, or `null` when the document differs from the module up to there (an override) |
 | `corpus()` | — | Code version, data build, counts |
 | `documents()` | — | The ids of the drafts and RFCs `checkDocument` opens: `{ documents: [...] }` |
@@ -546,7 +549,7 @@ Data of another schema, or a file of another build than the pointer names, is re
 - **Inline feedback:** diagnostics become CodeMirror lint markers; clicking a snippet mismatch jumps to the module definition (secondary label).
 - **Inputs:** paste, file upload, or draft name/RFC number box, which suggests the drafts and RFCs of the corpus as the user types (`52`, `RFC 52` and `rfc52` find the same RFCs); choosing one with Enter or a click opens it. Re-check on demand plus debounced auto-check (800 ms) for documents under 1 MB; larger ones show a notice and wait for the Check button.
 - **Corpus browser:** search box over `modules`, modules open in the checker at their start line, and an OID lookup page.
-- **Search:** a page for "Corpus search", above. The query and the definition it is narrowed to are in the URL (`#search?q=ATTRIBUTE&in=rfc5912&module=PKIX-CommonTypes-2009`). A match opens its document in the checker with the match selected, or with the cursor at the start of the module when the text differs or was edited.
+- **Search:** a page for "Corpus search", above. The query and the definition it is narrowed to are in the URL (`#search?q=ATTRIBUTE&in=rfc5912&module=PKIX-CommonTypes-2009`). A match opens its document in the checker with the match selected, or with the cursor at the start of the module when the text differs or was edited. The first completion is filled in, selected, unless the corpus has the query as typed; then Enter searches for it as it is.
 - **Shareable state:** keep the draft name in the URL hash (`#draft-ietf-lamps-foo-03`); never put pasted content in the URL.
 
 ### Hosting

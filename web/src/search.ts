@@ -11,6 +11,7 @@ import {
   api,
   documentTitle,
 } from "./api";
+import { createCombobox } from "./combobox";
 import { h, message, replace } from "./dom";
 import { type SearchRoute, moduleHash, searchHash } from "./router";
 
@@ -70,15 +71,21 @@ function totals(results: SearchResults): string {
 
 export function createSearchPage(root: HTMLElement): SearchPage {
   root.className = "view view-page";
-  const input = h("input", {
-    class: "form-control font-monospace",
-    type: "search",
+  const box = createCombobox({
+    id: "corpus-search",
     placeholder: EXAMPLE,
-    autocapitalize: "off",
-    autocomplete: "off",
-    spellcheck: "false",
-    "aria-label": "ASN.1 notation to search for",
+    label: "ASN.1 notation to search for",
+    large: true,
+    async suggest(typed, signal) {
+      const { found, completions } = await api.completeQuery(typed, signal);
+      return { values: completions, complete: found };
+    },
+    onChoose: submit,
   });
+  const { input } = box;
+  input.type = "search";
+  input.autocapitalize = "off";
+  input.classList.add("font-monospace");
   /** What a screen reader announces: progress, the totals or an error, but not the whole result. */
   const status = h("div", { class: "mt-3", "aria-live": "polite" });
   const output = h("div");
@@ -108,6 +115,7 @@ export function createSearchPage(root: HTMLElement): SearchPage {
       h(
         "ul",
         { class: "mb-0" },
+        h("li", {}, "The box completes the word you are typing, and offers the keywords that follow it in the corpus. Use the arrow keys to pick one."),
         h("li", {}, "Words match whole and in their exact capitalization, as in ASN.1."),
         h("li", {}, "Line breaks and comments between words do not matter, and nothing inside a comment or a quoted string matches."),
         h("li", {}, "When several modules define a name, pick one definition to see only the uses that lead to it through imports."),
@@ -300,14 +308,14 @@ export function createSearchPage(root: HTMLElement): SearchPage {
       h(
         "form",
         {
-          class: "input-group",
+          class: "d-flex gap-2",
           role: "search",
           onsubmit: (event) => {
             event.preventDefault();
             submit();
           },
         },
-        input,
+        box.element,
         h("button", { class: "btn btn-primary", type: "submit" }, "Search"),
       ),
       status,

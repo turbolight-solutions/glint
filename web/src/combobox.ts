@@ -9,14 +9,26 @@ export interface Combobox {
   setEmptyText(text: string): void;
 }
 
+/** The options for a text, asked for as it is typed. */
+export interface Suggestions {
+  values: readonly string[];
+  /** Whether the text can stand as it is; if so it is not completed, and Enter takes it as typed. */
+  complete: boolean;
+}
+
 export interface ComboboxOptions {
   id: string;
   placeholder: string;
   label: string;
-  /** What the toggle button says to a screen reader. */
-  toggleLabel: string;
+  /** What the toggle button says to a screen reader; without it, there is no button. */
+  toggleLabel?: string;
   /** What the list says when there are no options at all. */
-  emptyText: string;
+  emptyText?: string;
+  /** A field of the normal size instead of a small one. */
+  large?: boolean;
+  /** Asks for the options each time the text changes, in place of `setOptions`. They are shown as they are, and a
+   *  failure shows none. */
+  suggest?(typed: string, signal: AbortSignal): Promise<Suggestions>;
   /** What the list says when no option holds what was typed; without it, the list closes. */
   noMatchText?: string;
   /** What to look for in the options, given what was typed; that itself by default. */
@@ -51,11 +63,13 @@ export function createCombobox(options: ComboboxOptions): Combobox {
   let active = -1;
   /** What the list was last opened on. */
   let query = "";
-  let emptyText = options.emptyText;
+  let emptyText = options.emptyText ?? "";
+  /** The question to `suggest` that is under way. */
+  let asking: AbortController | null = null;
 
   const listId = `${options.id}-list`;
   const input = h("input", {
-    class: "form-control form-control-sm",
+    class: options.large ? "form-control" : "form-control form-control-sm",
     type: "text",
     id: options.id,
     placeholder: options.placeholder,
@@ -68,14 +82,16 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     "aria-controls": listId,
   });
   const list = h("div", { class: "dropdown-menu combobox-menu", id: listId, role: "listbox", "aria-label": options.label });
-  const toggle = h("button", {
-    class: "btn btn-sm btn-outline-secondary dropdown-toggle combobox-toggle",
-    type: "button",
-    tabindex: -1,
-    "aria-label": options.toggleLabel,
-    title: options.toggleLabel,
-  });
-  const element = h("div", { class: "input-group input-group-sm flex-nowrap combobox" }, input, toggle, list);
+  const toggle = options.toggleLabel
+    ? h("button", {
+        class: "btn btn-sm btn-outline-secondary dropdown-toggle combobox-toggle",
+        type: "button",
+        tabindex: -1,
+        "aria-label": options.toggleLabel,
+        title: options.toggleLabel,
+      })
+    : null;
+  const element = h("div", { class: `input-group ${options.large ? "" : "input-group-sm "}flex-nowrap combobox` }, input, toggle, list);
 
   const isOpen = () => list.classList.contains("show");
 
@@ -93,7 +109,7 @@ export function createCombobox(options: ComboboxOptions): Combobox {
   /** Opens the list on the options holding `text`, marking the input's value if it is one; with none, says why. */
   function open(text: string): void {
     query = text;
-    shown = matching(values, options.toQuery?.(text) ?? text);
+    shown = options.suggest ? [...values] : matching(values, options.toQuery?.(text) ?? text);
     if (shown.length === 0 && values.length > 0 && options.noMatchText === undefined) {
       close();
       return;
@@ -126,6 +142,7 @@ export function createCombobox(options: ComboboxOptions): Combobox {
   }
 
   function close(): void {
+    asking?.abort();
     list.classList.remove("show");
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
@@ -140,16 +157,53 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  /** Fills in the rest of the first match after what was typed, selected; not while deleting, or Backspace would put it back. */
+  /** Fills in the rest of the first match after what was typed, selected, with the capitals of the match; not while deleting, or Backspace would put it back. */
   function complete(event: Event): void {
     const typed = input.value;
+    const { isComposing, inputType } = event as InputEvent;
+    const fillIn = !isComposing && !inputType?.startsWith("delete");
+    if (options.suggest) {
+      void ask(options.suggest, true, fillIn);
+      return;
+    }
     open(typed);
-    if (!typed.trim() || shown.length === 0) return;
+    if (typed.trim()) markFirst(typed, fillIn);
+  }
+
+  /** Opens the list on what `suggest` answers for the input's text, unless the text changes or the list closes first. */
+  async function ask(suggest: NonNullable<ComboboxOptions["suggest"]>, mark: boolean, fillIn: boolean): Promise<void> {
+    const typed = input.value;
+    asking?.abort();
+    // Until the answer is here, the list is about other text, and Enter must not take from it.
+    setActive(-1);
+    if (!typed.trim()) {
+      close();
+      return;
+    }
+    const mine = new AbortController();
+    asking = mine;
+    let answer: Suggestions;
+    try {
+      answer = await suggest(typed, mine.signal);
+    } catch {
+      answer = { values: [], complete: true };
+    }
+    if (mine.signal.aborted) return;
+    values = answer.values;
+    if (values.length === 0) {
+      close();
+      return;
+    }
+    open(typed);
+    if (mark && !answer.complete) markFirst(typed, fillIn);
+  }
+
+  function markFirst(typed: string, fillIn: boolean): void {
+    if (shown.length === 0) return;
     setActive(0);
-    const inputEvent = event as InputEvent;
-    if (inputEvent.isComposing || inputEvent.inputType?.startsWith("delete")) return;
+    if (!fillIn) return;
     const first = shown[0] ?? "";
-    if (first.length > typed.length && first.toLowerCase().startsWith(typed.toLowerCase())) {
+    if (first.toLowerCase().startsWith(typed.toLowerCase())) {
       input.value = first;
       input.setSelectionRange(typed.length, first.length);
     }
@@ -163,8 +217,8 @@ export function createCombobox(options: ComboboxOptions): Combobox {
 
   // Keep the focus in the input while the list is clicked, so blurring it does not close the list first.
   list.addEventListener("mousedown", (event) => event.preventDefault());
-  toggle.addEventListener("mousedown", (event) => event.preventDefault());
-  toggle.addEventListener("click", () => {
+  toggle?.addEventListener("mousedown", (event) => event.preventDefault());
+  toggle?.addEventListener("click", () => {
     if (isOpen()) close();
     else {
       input.focus();
@@ -177,7 +231,8 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!isOpen()) {
-        open(values.includes(input.value) ? "" : input.value);
+        if (options.suggest) void ask(options.suggest, false, false);
+        else open(values.includes(input.value) ? "" : input.value);
         return;
       }
       if (shown.length === 0) return;

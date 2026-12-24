@@ -25,8 +25,8 @@ pub use pipeline::{
     check_document, check_extraction, document_id,
 };
 pub use search::{
-    Definition, DefinitionKind, FoundModule, Matches, ModuleMatches, Occurrence,
-    Role as SearchRole, SearchError, SearchIndex, SearchResults, search,
+    Completions, Definition, DefinitionKind, FoundModule, Matches, ModuleMatches, Occurrence,
+    Role as SearchRole, SearchError, SearchIndex, SearchResults, complete_query, search,
 };
 pub use source::{
     DocumentRef, RefError, draft_urls, latest_revision_url, revision_from_datatracker, rfc_urls,
