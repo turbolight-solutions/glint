@@ -209,7 +209,7 @@ function syntaxErrorNote(count: number): HTMLElement | null {
 
 /** Opens the dialog, which asks for the file at once and again whenever an option changes. */
 export function openExport(request: ExportRequest): void {
-  const rewrites: ClosureRewrites = { rename: true, renumber: true, builtin_strings: true };
+  const rewrites: ClosureRewrites = { rename: false, renumber: true, builtin_strings: true };
   let target = request.target;
   let controller = new AbortController();
   let file: ClosureFile | null = null;
@@ -270,7 +270,7 @@ export function openExport(request: ExportRequest): void {
       class: "form-check-input",
       type: "checkbox",
       id,
-      checked: true,
+      checked: rewrites[key],
       "aria-describedby": `${id}-help`,
       onchange: () => {
         rewrites[key] = box.checked;
