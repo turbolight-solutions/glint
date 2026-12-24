@@ -1,7 +1,8 @@
 import { type CorpusResponse, type ModuleListItem, type OidAssignment, api, documentTitle } from "./api";
+import { createCombobox } from "./combobox";
 import { debounce, h, message, replace } from "./dom";
 import { type Sort, type SortKey, formatSort, nextSort, sortModules } from "./modulesort";
-import { parseOid } from "./oid";
+import { parseOid, stripInvisible } from "./oid";
 import { corpusHash, moduleHash, oidHash } from "./router";
 
 const STATUS_BADGE: Record<ModuleListItem["status"], string> = {
@@ -220,18 +221,30 @@ export interface OidPage {
 
 export function createOidPage(root: HTMLElement): OidPage {
   root.className = "view view-page";
-  const input = h("input", {
-    class: "form-control font-monospace",
-    type: "text",
+  const box = createCombobox({
+    id: "oid-lookup",
     placeholder: EXAMPLE_OID,
-    title: "Dotted digits, or names with numbers in parentheses such as iso(1) identified-organization(3) dod(6)",
-    "aria-label": "Object identifier",
+    label: "Object identifier or its name",
+    large: true,
+    async suggest(text, signal) {
+      const { completions } = await api.completeOid(stripInvisible(text), signal);
+      const values = completions.map((c) => ({ value: c.text, label: c.label, detail: c.detail }));
+      // Any OID can be looked up, also one the corpus does not have, so it is not completed to a longer one.
+      return { values, complete: parseOid(text) !== null };
+    },
+    onChoose: submit,
   });
+  const { input } = box;
+  input.title = "Dotted digits, names with numbers in parentheses such as iso(1) identified-organization(3) dod(6), or a name such as id-ce-keyUsage";
+  input.autocapitalize = "off";
+  input.classList.add("font-monospace");
   const notes = h("div", { class: "mt-2" });
   const output = h("div", { class: "mt-3" });
   let loaded = "\u0000";
   /** The names last typed for the arcs of an OID, to check against the corpus when that OID is looked up. */
   let typed: { oid: string; names: string[] } | null = null;
+  /** Counts what was submitted or shown, so that a name looked up late does not replace something newer. */
+  let turn = 0;
 
   function showNotes(warnings: string[]): void {
     replace(notes, ...warnings.map((w) => h("div", { class: "small text-warning-emphasis" }, w)));
@@ -272,7 +285,9 @@ export function createOidPage(root: HTMLElement): OidPage {
           ". Each name is checked against the labels documents in the corpus write for that arc.",
         ),
         h("li", {}, "Arc numbers separated by spaces: ", example("1 3 6 1 5 5 7 3 1")),
+        h("li", {}, "A name that a module gives an OID, or a label of its last arc: ", example("id-ce-keyUsage")),
       ),
+      h("p", {}, "The box suggests how to go on: the OIDs the corpus has below the arcs you typed, the nearest first, or the names that start with what you typed. Use the arrow keys to pick one."),
       h("p", {}, "Line breaks and other whitespace are ignored, so text copied from an RFC works as is."),
       h("h2", { class: "h6" }, "What the results show"),
       h(
@@ -287,16 +302,56 @@ export function createOidPage(root: HTMLElement): OidPage {
     );
   }
 
-  /** An empty box looks up the example shown as its placeholder; text that is not an OID says so. */
+  /** The OIDs that have `name`, or when there are none, that have it in other capitals. */
+  async function oidsNamed(name: string): Promise<string[]> {
+    if (!/^[A-Za-z][\w-]*$/.test(name)) return [];
+    const { completions } = await api.completeOid(name);
+    const same = completions.filter((c) => c.label.toLowerCase() === name.toLowerCase());
+    const exact = same.filter((c) => c.label === name);
+    return [...new Set((exact.length > 0 ? exact : same).map((c) => c.text))];
+  }
+
+  /** Goes to the OID that `name` stands for, or lists them when there are several. */
+  async function submitName(name: string): Promise<void> {
+    const mine = ++turn;
+    typed = null;
+    loaded = "\u0000";
+    const oids = await oidsNamed(name).catch(() => []);
+    if (mine !== turn) return;
+    const [first] = oids;
+    if (!first) {
+      replace(
+        output,
+        message("That is not an OID, nor a name the corpus has for one. Use dotted digits or names with numbers in parentheses, such as iso(1) identified-organization(3).", "text-danger"),
+      );
+    } else if (oids.length === 1) {
+      input.value = first;
+      submit();
+    } else {
+      replace(
+        output,
+        h("p", {}, "The corpus has several OIDs named ", h("span", { class: "font-monospace" }, name), ":"),
+        h("ul", { class: "font-monospace small" }, ...oids.map((oid) => h("li", {}, h("a", { href: oidHash(oid), onclick: () => again(oid) }, oid)))),
+      );
+    }
+  }
+
+  /** Looks up `oid` if it is the one in the address bar, since following a link to it changes nothing there. */
+  function again(oid: string): void {
+    if (window.location.hash !== oidHash(oid)) return;
+    input.value = oid;
+    submit();
+  }
+
+  /** An empty box looks up the example shown as its placeholder; text that is neither an OID nor a name says so. */
   function submit(): void {
     const parsed = parseOid(input.value.trim() === "" ? EXAMPLE_OID : input.value);
     showNotes([]);
     if (!parsed) {
-      typed = null;
-      loaded = "\u0000";
-      replace(output, message("That is not an OID. Use dotted digits or names with numbers in parentheses, such as iso(1) identified-organization(3).", "text-danger"));
+      void submitName(input.value.trim());
       return;
     }
+    turn++;
     typed = { oid: parsed.oid, names: parsed.arcs.map((a) => a.name ?? "") };
     const hash = oidHash(parsed.oid);
     // Looking up what is already shown does not change the hash, so there is no event to wait for.
@@ -389,14 +444,14 @@ export function createOidPage(root: HTMLElement): OidPage {
       h(
         "form",
         {
-          class: "input-group",
+          class: "d-flex gap-2",
           onsubmit: (event) => {
             event.preventDefault();
             submit();
           },
         },
-        input,
-        h("button", { class: "btn btn-primary", type: "submit" }, "Look up"),
+        box.element,
+        h("button", { class: "btn btn-primary text-nowrap", type: "submit" }, "Look up"),
       ),
       notes,
       output,
@@ -406,6 +461,7 @@ export function createOidPage(root: HTMLElement): OidPage {
 
   return {
     show(oid) {
+      turn++;
       if (!oid) {
         loaded = "\u0000";
         replace(output, intro());

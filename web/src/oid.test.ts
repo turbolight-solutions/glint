@@ -29,6 +29,12 @@ describe("parseOid", () => {
     expect(parsed?.oid).toBe(PKIX);
   });
 
+  it("accepts value notation whose closing brace is not typed yet", () => {
+    expect(parseOid("{ iso(1) 3 6")?.oid).toBe("1.3.6");
+    expect(parseOid("{ iso(1) } 3")).toBeNull();
+    expect(parseOid("{")).toBeNull();
+  });
+
   it("accepts a bare list of arcs", () => {
     expect(parseOid("1 3 6 1 5 5 7")?.oid).toBe(PKIX);
   });

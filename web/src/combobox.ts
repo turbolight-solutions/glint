@@ -9,9 +9,17 @@ export interface Combobox {
   setEmptyText(text: string): void;
 }
 
+/** An option that is listed as something else than what it puts in the input. */
+export interface Choice {
+  value: string;
+  label: string;
+  /** Shown beside the label. */
+  detail: string;
+}
+
 /** The options for a text, asked for as it is typed. */
 export interface Suggestions {
-  values: readonly string[];
+  values: readonly (string | Choice)[];
   /** Whether the text can stand as it is; if so it is not completed, and Enter takes it as typed. */
   complete: boolean;
 }
@@ -37,6 +45,10 @@ export interface ComboboxOptions {
   onChoose?(): void;
 }
 
+function valueOf(choice: string | Choice): string {
+  return typeof choice === "string" ? choice : choice.value;
+}
+
 /** The values that hold `query`, ignoring case: those starting with it first, each group in its given order. */
 export function matching(values: readonly string[], query: string): string[] {
   const q = query.trim().toLowerCase();
@@ -59,7 +71,9 @@ export function matching(values: readonly string[], query: string): string[] {
  */
 export function createCombobox(options: ComboboxOptions): Combobox {
   let values: readonly string[] = [];
-  let shown: string[] = [];
+  /** The last answer of `suggest`. */
+  let suggested: readonly (string | Choice)[] = [];
+  let shown: (string | Choice)[] = [];
   let active = -1;
   /** What the list was last opened on. */
   let query = "";
@@ -109,7 +123,7 @@ export function createCombobox(options: ComboboxOptions): Combobox {
   /** Opens the list on the options holding `text`, marking the input's value if it is one; with none, says why. */
   function open(text: string): void {
     query = text;
-    shown = options.suggest ? [...values] : matching(values, options.toQuery?.(text) ?? text);
+    shown = options.suggest ? [...suggested] : matching(values, options.toQuery?.(text) ?? text);
     if (shown.length === 0 && values.length > 0 && options.noMatchText === undefined) {
       close();
       return;
@@ -117,8 +131,9 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     active = -1;
     replace(
       list,
-      ...shown.map((value, i) =>
-        h(
+      ...shown.map((choice, i) => {
+        const value = valueOf(choice);
+        return h(
           "div",
           {
             class: "dropdown-item",
@@ -130,14 +145,14 @@ export function createCombobox(options: ComboboxOptions): Combobox {
               options.onChoose?.();
             },
           },
-          value,
-        ),
-      ),
+          ...(typeof choice === "string" ? [choice] : [h("span", {}, choice.label), " ", h("span", { class: "combobox-detail" }, choice.detail)]),
+        );
+      }),
     );
     if (shown.length === 0) replace(list, h("div", { class: "dropdown-item-text small text-secondary" }, values.length ? options.noMatchText : emptyText));
     list.classList.add("show");
     input.setAttribute("aria-expanded", "true");
-    const current = shown.indexOf(input.value);
+    const current = shown.map(valueOf).indexOf(input.value);
     if (current >= 0) setActive(current);
   }
 
@@ -188,9 +203,10 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     } catch {
       answer = { values: [], complete: true };
     }
-    if (mine.signal.aborted) return;
-    values = answer.values;
-    if (values.length === 0) {
+    // The page can also put other text in the input, which is not typed and asks nothing.
+    if (mine.signal.aborted || input.value !== typed) return;
+    suggested = answer.values;
+    if (suggested.length === 0) {
       close();
       return;
     }
@@ -202,7 +218,7 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     if (shown.length === 0) return;
     setActive(0);
     if (!fillIn) return;
-    const first = shown[0] ?? "";
+    const first = valueOf(shown[0] ?? "");
     if (first.toLowerCase().startsWith(typed.toLowerCase())) {
       input.value = first;
       input.setSelectionRange(typed.length, first.length);
@@ -241,9 +257,9 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     } else if ((event.key === "Enter" || event.key === "Tab") && isOpen() && active >= 0) {
       // Tab takes the option and still moves the focus on.
       if (event.key === "Enter") event.preventDefault();
-      const value = shown[active];
-      if (value === undefined) return;
-      choose(value);
+      const choice = shown[active];
+      if (choice === undefined) return;
+      choose(valueOf(choice));
       if (event.key === "Enter") options.onChoose?.();
     } else if (event.key === "Enter") {
       // Nothing is marked: the text stands as typed, and Enter submits the form the input is in.

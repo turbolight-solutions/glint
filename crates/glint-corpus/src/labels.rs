@@ -142,6 +142,14 @@ impl OidLabels {
         &self.allowlist
     }
 
+    /// The labelled OIDs at or below `oid`, in OID order.
+    pub fn under<'a>(&'a self, oid: &'a Oid) -> impl Iterator<Item = &'a Oid> {
+        self.nodes
+            .range(oid.clone()..)
+            .map(|(key, _)| key)
+            .take_while(|key| oid.is_prefix_of(key))
+    }
+
     /// The labels of `oid`.
     pub fn labels_of(&self, oid: &Oid) -> &[LabelEvidence] {
         self.nodes.get(oid).map_or(&[], Vec::as_slice)

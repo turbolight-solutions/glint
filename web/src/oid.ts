@@ -10,12 +10,14 @@ export interface ParsedOid {
   arcs: OidArc[];
 }
 
-/** Stripped of everything that is not a visible character, including the invisible ones copy and paste brings along. */
+/** Without the invisible characters that copy and paste brings along. */
+export function stripInvisible(text: string): string {
+  return text.replace(/[​-‍⁠﻿­]/g, "");
+}
+
+/** Without invisible characters, and with single spaces. */
 function normalize(text: string): string {
-  return text
-    .replace(/[​-‍⁠﻿­]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  return stripInvisible(text).replace(/\s+/g, " ").trim();
 }
 
 const ARC = /(?:([A-Za-z][A-Za-z0-9_-]*)\s*\(\s*(\d+)\s*\)|(\d+))\s*/y;
@@ -23,12 +25,12 @@ const ARC = /(?:([A-Za-z][A-Za-z0-9_-]*)\s*\(\s*(\d+)\s*\)|(\d+))\s*/y;
 /**
  * Reads an OID written as dotted digits (`1.3.6.1.5.5.7`), as ASN.1 value notation with names
  * and numbers (`{ iso(1) identified-organization(3) dod(6) }`), or as a bare list of arcs
- * (`1 3 6 1`). Whitespace of any kind, including line breaks, is ignored. Returns null if the
- * text is none of these.
+ * (`1 3 6 1`). The closing brace may be missing, as it is while the OID is typed. Whitespace
+ * of any kind, including line breaks, is ignored. Returns null if the text is none of these.
  */
 export function parseOid(text: string): ParsedOid | null {
   let value = normalize(text);
-  const braced = /^\{(.*)\}$/.exec(value);
+  const braced = /^\{([^}]*)\}?$/.exec(value);
   if (braced?.[1] !== undefined) value = braced[1].trim();
   if (value === "") return null;
 

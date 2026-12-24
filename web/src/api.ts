@@ -201,6 +201,16 @@ export interface OidAssignment {
   document: string;
 }
 
+/** A way an OID that is being typed can go on, or an OID with the name that was typed. */
+export interface OidCompletion {
+  /** The whole text once completed. */
+  text: string;
+  /** What was found: the name of an OID, or the OID or arc as the text has it. */
+  label: string;
+  /** The OID of a name or a named arc; the name of a number. Empty when there is none. */
+  detail: string;
+}
+
 export interface LabelEvidence {
   label: string;
   documents: string[];
@@ -621,6 +631,7 @@ export type Method =
   | "modules"
   | "module"
   | "oid"
+  | "completeOid"
   | "search"
   | "completeQuery"
   | "locate"
@@ -757,6 +768,7 @@ export const api = {
   module: (source: string, name: string, oid?: string) => call<ModuleDetail>("module", [source, name, oid ?? null]),
   /** `names` are the names written for the arcs, with an empty string for a bare number. */
   oid: (dotted: string, names: string[] = []) => call<OidResponse>("oid", [dotted, names]),
+  completeOid: (text: string, signal?: AbortSignal) => call<{ completions: OidCompletion[] }>("completeOid", [text], signal),
   /** Finds ASN.1 notation in the corpus modules; `definition` keeps the uses of that module's definition of the name. */
   search: (query: string, definition?: ModuleRef, signal?: AbortSignal) =>
     call<SearchResults>("search", [definition ? { query, definition } : { query }], signal),
