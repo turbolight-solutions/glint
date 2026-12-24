@@ -17,7 +17,7 @@ The full design is in [`docs/`](docs/). Work follows the milestones in that spec
 | M3 — Corpus, imports, core semantics | `corpus-build`, the published data (`corpus.json`, `documents.bin`, schema and build id), overrides, active Internet-Drafts, import resolution, checks `W100`, `E101`–`E135`, `W140`, the OID label table (`W142`–`W144`, `I145`), `glint check`, `glint corpus` |
 | M4 — X.681, X.682, X.683 | information object classes, objects and object sets with `WITH SYNTAX`, table and component relation constraints, parameterization, checks `E150`–`E168`, `W169`–`W173`, `E180`–`E185`, the resolved type model (`glint_sema::typemodel`) |
 | M5 — Snippet consistency | X.680 Annex C.3 normal-form comparison of the assignments quoted in the text with the module definitions (`E300`, `W301`, `W302`, `I303`, `W304`, optional `W310`), `-- glint:` directives and elision comments |
-| M6 — Web UI | a static site: `glint-wasm` in a Web Worker over the published data, TypeScript frontend (CodeMirror with completion, Bootstrap), documents by name, corpus browser, OID lookup |
+| M6 — Web UI | a static site: `glint-wasm` in a Web Worker over the published data, TypeScript frontend (CodeMirror with completion, Bootstrap), documents by name, export of modules with their imports, corpus browser, OID lookup |
 | M7 — Distribution | SARIF output, `glint explain`, `check --draft`, `corpus update`, release and daily data workflows, GitHub Action, static deployment to GitHub Pages; see [`docs/distribution.md`](docs/distribution.md) |
 
 ## Use
@@ -49,6 +49,8 @@ cargo run -p glint-asn1 -- check draft.txt --format json --pin PKIX1Explicit88=r
 cargo run -p glint-asn1 -- corpus list --filter pkix      # also: corpus show <name|oid|document>, corpus oid <dotted>
 cargo run -p glint-asn1 -- check draft.xml --format sarif > glint.sarif    # for GitHub code scanning
 cargo run -p glint-asn1 -- check --draft draft-ietf-lamps-foo-03          # fetch from the IETF archive, then check
+cargo run -p glint-asn1 -- closure --document rfc5280 -o pkix/    # its modules and everything they import, for other ASN.1 tools
+cargo run -p glint-asn1 -- closure --module rfc5911#CryptographicMessageSyntax-2009 --rename -o cms/   # one module; also takes files
 cargo run -p glint-asn1 -- explain E300                   # what a code means, with examples
 cargo run -p glint-asn1 -- decode cert.pem                # asn1parse with names: the PEM label picks the type
 cargo run -p glint-asn1 -- decode rfc5280#PKIX1Explicit88 Certificate cert.der --strict-der
@@ -60,6 +62,11 @@ cargo run -p glint-asn1 -- decode --artifact rfc9500-1     # also: artifacts get
 cd web && npm install && npm run build    # web/build-wasm.sh (needs the wasm32 target and wasm-bindgen-cli), then Vite
 cd web && npm run dev                     # the web UI, with the data in corpus/out served at /data
 ```
+
+`glint closure` writes one file per module and `combined.asn`, a single file with all of them, for tools such as
+asn1playground. Modules are written as published unless `--rename`, `--renumber` or `--builtin-strings` asks for a rewrite
+that compilers often need; warnings say which. A set with an import that is not found is an error, unless
+`--allow-missing` is given. In the web UI, the Modules tab of the checker exports the same single file.
 
 RFC errata: Verified errata that correct ASN.1 are patches to the RFC sources in `corpus/errata`, applied before
 extraction. `glint errata` triages them (`queue`, `show`, `edit`, `prove`, `record`, `check`; see
