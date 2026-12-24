@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { type ComboboxOptions, createCombobox, matching } from "./combobox";
+import { type ComboboxOptions, type Suggestions, createCombobox, matching } from "./combobox";
 
 describe("matching", () => {
   const values = ["Certificate", "TBSCertificate", "CertificateList", "Name"];
@@ -178,5 +178,99 @@ describe("createCombobox", () => {
     expect(menu.classList.contains("show")).toBe(true);
     expect(items()).toEqual([]);
     expect(menu.textContent).toBe("No match");
+  });
+});
+
+describe("createCombobox with suggestions", () => {
+  function suggesting(answers: Record<string, Suggestions | Promise<Suggestions>>) {
+    const suggest = vi.fn((typed: string, _signal: AbortSignal) => {
+      const answer = answers[typed];
+      return answer ? Promise.resolve(answer) : Promise.reject(new Error("no answer"));
+    });
+    const onChoose = vi.fn();
+    const made = setup([], { suggest, onChoose, toggleLabel: undefined, noMatchText: undefined });
+    const type = (text: string, inputType = "insertText") => {
+      made.combo.input.value = text;
+      made.combo.input.setSelectionRange(text.length, text.length);
+      made.combo.input.dispatchEvent(new InputEvent("input", { inputType }));
+    };
+    const active = () => made.menu.querySelector(".active")?.textContent;
+    return { ...made, suggest, onChoose, type, active };
+  }
+  const WITH = { values: ["WITH", "WITH SYNTAX"], complete: false };
+
+  it("has no button, and fills in the first answer", async () => {
+    const { combo, items, type, active } = suggesting({ WI: WITH });
+    expect(combo.element.querySelector("button")).toBeNull();
+    type("WI");
+    await vi.waitFor(() => expect(items()).toEqual(["WITH", "WITH SYNTAX"]));
+    expect(active()).toBe("WITH");
+    expect(combo.input.value).toBe("WITH");
+    expect(combo.input.selectionStart).toBe(2);
+  });
+
+  it("gives text typed to the end the capitals of the match", async () => {
+    const { combo, type } = suggesting({ "WITH SYNTax": { values: ["WITH SYNTAX"], complete: false } });
+    type("WITH SYNTax");
+    await vi.waitFor(() => expect(combo.input.value).toBe("WITH SYNTAX"));
+    expect(combo.input.selectionStart).toBe(11);
+  });
+
+  it("chooses a longer one with the keyboard", async () => {
+    const { combo, items, type, key, onChoose } = suggesting({ WI: WITH });
+    type("WI");
+    await vi.waitFor(() => expect(items()).toHaveLength(2));
+    key("ArrowDown");
+    key("Enter");
+    expect(combo.input.value).toBe("WITH SYNTAX");
+    expect(onChoose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves text that can stand as it is", async () => {
+    const { combo, items, type, key, active, onChoose } = suggesting({ "WITH ": { values: ["WITH SYNTAX"], complete: true } });
+    type("WITH ");
+    await vi.waitFor(() => expect(items()).toEqual(["WITH SYNTAX"]));
+    expect(active()).toBeUndefined();
+    key("Enter");
+    expect(combo.input.value).toBe("WITH ");
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it("drops an answer about text that has changed, and takes nothing from the list meanwhile", async () => {
+    let late: (answer: Suggestions) => void = () => {};
+    const { items, type, key, active, suggest, onChoose } = suggesting({
+      WI: WITH,
+      WIT: new Promise((resolve) => (late = resolve)),
+      EN: { values: ["ENCODED BY"], complete: false },
+    });
+    type("WI");
+    await vi.waitFor(() => expect(active()).toBe("WITH"));
+    type("WIT");
+    expect(active()).toBeUndefined();
+    type("EN");
+    expect(suggest.mock.calls[1]?.[1].aborted).toBe(true);
+    await vi.waitFor(() => expect(items()).toEqual(["ENCODED BY"]));
+    late(WITH);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(items()).toEqual(["ENCODED BY"]);
+    key("Enter");
+    expect(onChoose).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens nothing after Enter or a failure", async () => {
+    let late: (answer: Suggestions) => void = () => {};
+    const { menu, type, key, suggest } = suggesting({ WI: WITH, WIT: new Promise((resolve) => (late = resolve)) });
+    type("WIT");
+    key("Enter");
+    expect(suggest.mock.calls[0]?.[1].aborted).toBe(true);
+    late(WITH);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(menu.classList.contains("show")).toBe(false);
+    type("WI");
+    await vi.waitFor(() => expect(menu.classList.contains("show")).toBe(true));
+    type("?");
+    await vi.waitFor(() => expect(menu.classList.contains("show")).toBe(false));
   });
 });

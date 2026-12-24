@@ -332,3 +332,12 @@ fn a_match_in_one_of_two_modules_of_a_name_is_located_in_that_one() {
         assert_eq!(start, text.find(module).unwrap(), "{oid}");
     }
 }
+
+#[test]
+fn a_query_is_completed_from_the_loaded_corpus() {
+    let mut service = Service::default();
+    assert!(service.complete_query("Na").completions.is_empty());
+    load(&mut service, vec![draft(MINE), itu("Base", BASE)]);
+    let answer = serde_json::to_value(service.complete_query("Na")).unwrap();
+    assert_eq!(answer, json!({ "found": false, "completions": ["Name"] }));
+}

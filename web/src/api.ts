@@ -574,6 +574,14 @@ export interface SearchResults {
   suggestions: string[];
 }
 
+/** How a search that is still being typed can go on. */
+export interface QueryCompletions {
+  /** Whether the corpus has the query as it is. */
+  found: boolean;
+  /** Whole queries, the best first. */
+  completions: string[];
+}
+
 /** Tokens of a corpus module, by their numbers in it, to find in the document. */
 export interface LocateRequest {
   source: string;
@@ -609,6 +617,7 @@ export type Method =
   | "module"
   | "oid"
   | "search"
+  | "completeQuery"
   | "locate"
   | "complete"
   | "decode"
@@ -746,6 +755,7 @@ export const api = {
   /** Finds ASN.1 notation in the corpus modules; `definition` keeps the uses of that module's definition of the name. */
   search: (query: string, definition?: ModuleRef, signal?: AbortSignal) =>
     call<SearchResults>("search", [definition ? { query, definition } : { query }], signal),
+  completeQuery: (query: string, signal?: AbortSignal) => call<QueryCompletions>("completeQuery", [query], signal),
   /** Where tokens of a corpus module are in its document, in bytes; `null` when the document's text differs. */
   locate: (request: LocateRequest, signal?: AbortSignal) =>
     call<{ span: { start: number; end: number } | null }>("locate", [request], signal),

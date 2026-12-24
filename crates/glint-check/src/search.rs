@@ -4,19 +4,23 @@
 //! corpus and does not borrow it. [`search`] answers a query from the index and the module texts.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use glint_corpus::{CorpusProvider, ModuleRecord, unique_label};
 use glint_diag::LineIndex;
 use glint_sema::{
     Kind, ModuleGraph, NameRole, NameTarget, Options, Origin, Sem, SymRef, name_occurrences,
 };
-use glint_syntax::{SyntaxKind, lex};
+use glint_syntax::{SyntaxKind, is_reserved, lex};
 use serde::Serialize;
 use thiserror::Error;
 
 /// The most spellings a search without a match suggests.
 const SUGGESTIONS_MAX: usize = 5;
+/// The most ways [`complete_query`] offers to go on with a query.
+const COMPLETIONS_MAX: usize = 10;
+/// The most keywords a completion has after the word it completes: `SEQUENCE OF OBJECT IDENTIFIER` has three.
+const KEYWORDS_AFTER_MAX: usize = 3;
 
 /// The definition a name leads to, by the module that has it: the name itself is the token's text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +177,16 @@ impl SearchResults {
     pub fn is_empty(&self) -> bool {
         self.definitions.is_empty() && self.matches.total == 0 && self.undetermined.total == 0
     }
+}
+
+/// How a query that is still being typed can go on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Completions {
+    /// Whether the corpus has the query as it is.
+    pub found: bool,
+    /// Whole queries, the best first: the query itself, then those that start with it, then those that do when
+    /// capitalization is ignored, each group by how often the corpus has them.
+    pub completions: Vec<String>,
 }
 
 /// Why a query cannot be answered.
@@ -420,6 +434,147 @@ pub fn search(
         results.suggestions = suggestions(&modules, &wanted);
     }
     Ok(results)
+}
+
+/// Completes the last word of `query`, or adds one after a space, with what follows the words before it in the modules
+/// of `corpus`, which `index` was built from. A keyword also brings the keywords after it: `WIT` gives `WITH SYNTAX`.
+pub fn complete_query(
+    index: &SearchIndex,
+    corpus: &dyn CorpusProvider,
+    query: &str,
+) -> Completions {
+    let word_start = query
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '&')))
+        .map_or(0, |at| {
+            at.saturating_add(
+                query
+                    .get(at..)
+                    .and_then(|s| s.chars().next())
+                    .map_or(1, char::len_utf8),
+            )
+        });
+    let (head, word) = query.split_at_checked(word_start).unwrap_or((query, ""));
+    let (head_tokens, _) = lex(head);
+    let can_go_on = if word.is_empty() {
+        head.ends_with(char::is_whitespace) && !head.trim().is_empty()
+    } else {
+        starts_word(word)
+    };
+    if !can_go_on || head_tokens.iter().any(|t| t.kind == SyntaxKind::Error) {
+        return Completions::default();
+    }
+    let head_ranges: Vec<std::ops::Range<usize>> = head_tokens
+        .iter()
+        .filter(|t| !t.kind.is_trivia())
+        .map(|t| t.range.into())
+        .collect();
+    let head_words: Vec<&str> = head_ranges
+        .iter()
+        .filter_map(|range| head.get(range.clone()))
+        .collect();
+
+    // How often the corpus has each completion, and how many words that adds to the head.
+    let mut counts: HashMap<String, (usize, usize)> = HashMap::new();
+    for (record, indexed) in corpus.modules().iter().zip(&index.modules) {
+        let text_at = |at: usize| {
+            indexed
+                .tokens
+                .get(at)
+                .map(|token| token_text(&record.text, token))
+        };
+        for (at, token) in indexed.tokens.iter().enumerate().skip(head_words.len()) {
+            let first = token_text(&record.text, token);
+            if !starts_word(first) || !starts_like(first, word) {
+                continue;
+            }
+            let head_at = at.saturating_sub(head_words.len());
+            if !head_words.iter().enumerate().all(|(i, wanted)| {
+                text_at(head_at.saturating_add(i)).is_some_and(|text| spelled_like(text, wanted))
+            }) {
+                continue;
+            }
+            // The head as it was typed, but with the capitals of the corpus, which leave its length as it is.
+            let mut completion = head.to_owned();
+            for (i, range) in head_ranges.iter().enumerate() {
+                if let Some(text) = text_at(head_at.saturating_add(i)) {
+                    completion.replace_range(range.clone(), text);
+                }
+            }
+            completion.push_str(first);
+            count(&mut counts, &completion, 1);
+            if !is_keyword(first) {
+                continue;
+            }
+            for added in 1..=KEYWORDS_AFTER_MAX {
+                let Some(next) = text_at(at.saturating_add(added))
+                    .filter(|next| is_keyword(next) && !matches!(*next, "BEGIN" | "END"))
+                else {
+                    break;
+                };
+                completion.push(' ');
+                completion.push_str(next);
+                count(&mut counts, &completion, added.saturating_add(1));
+            }
+        }
+    }
+
+    // `ENCODED` says nothing that `ENCODED BY` does not, when nothing else ever follows it.
+    let implied: HashSet<&str> = counts
+        .iter()
+        .filter(|(_, (_, words))| *words > 1)
+        .filter_map(|(longer, (n, _))| {
+            let (shorter, _) = longer.rsplit_once(' ')?;
+            (counts.get(shorter)?.0 == *n && shorter != query).then_some(shorter)
+        })
+        .collect();
+    let mut completions: Vec<(&String, usize)> = counts
+        .iter()
+        .filter(|(text, _)| !implied.contains(text.as_str()))
+        .map(|(text, (n, _))| (text, *n))
+        .collect();
+    completions
+        .sort_by_key(|(text, n)| (*text != query, !text.starts_with(query), Reverse(*n), *text));
+    Completions {
+        found: read_query(query).is_ok_and(|(wanted, _)| {
+            corpus
+                .modules()
+                .iter()
+                .zip(&index.modules)
+                .any(|(record, indexed)| {
+                    runs(indexed, &record.text, &wanted, spelled_as)
+                        .next()
+                        .is_some()
+                })
+        }),
+        completions: completions
+            .into_iter()
+            .take(COMPLETIONS_MAX)
+            .map(|(text, _)| text.clone())
+            .collect(),
+    }
+}
+
+fn count(counts: &mut HashMap<String, (usize, usize)>, completion: &str, words: usize) {
+    if let Some((n, _)) = counts.get_mut(completion) {
+        *n = n.saturating_add(1);
+    } else {
+        counts.insert(completion.to_owned(), (1, words));
+    }
+}
+
+/// Whether `word` is reserved now, or was in X.208 (1988): `ANY DEFINED BY`.
+fn is_keyword(word: &str) -> bool {
+    is_reserved(word) || matches!(word, "ANY" | "DEFINED")
+}
+
+/// Whether `text`, a token or the start of one, is a name, a keyword or a field.
+fn starts_word(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '&')
+}
+
+fn starts_like(text: &str, start: &str) -> bool {
+    text.get(..start.len())
+        .is_some_and(|s| spelled_like(s, start))
 }
 
 fn add(

@@ -7,7 +7,7 @@
 
 use glint_check::{
     Definition, DefinitionKind, Matches, SearchError, SearchIndex, SearchResults, SearchRole,
-    search,
+    complete_query, search,
 };
 use glint_corpus::{
     Corpus, CorpusData, CorpusProvider, Exports, ModuleRecord, ModuleSource, ParseStatus,
@@ -287,4 +287,96 @@ fn a_query_that_cannot_be_answered_says_why() {
         error("ATTRIBUTE", Some(corpus.modules().len())),
         SearchError::NotDefined { .. }
     ));
+}
+
+fn completions(corpus: &Corpus, query: &str) -> (bool, Vec<String>) {
+    let answer = complete_query(&SearchIndex::build(corpus), corpus, query);
+    (answer.found, answer.completions)
+}
+
+fn clauses() -> Corpus {
+    corpus(vec![rfc(
+        1,
+        "M",
+        "WIDTH ::= CLASS { &a INTEGER } WITH SYNTAX { A &a }
+B ::= CLASS { &b OBJECT IDENTIFIER } WITH -- the --
+    SYNTAX { B &b }
+C ::= OCTET STRING (CONTAINING T ENCODED BY id-x)
+D ::= A (WITH COMPONENTS { ..., a PRESENT })
+withdrawn OBJECT IDENTIFIER ::= { id-x 1 }
+E ::= SEQUENCE OF NULL
+F ::= SEQUENCE { a INTEGER, b ANY DEFINED BY a }",
+    )])
+}
+
+#[test]
+fn a_completion_brings_the_keywords_that_follow() {
+    let (found, offered) = completions(&clauses(), "WIT");
+    assert!(!found);
+    assert_eq!(
+        offered,
+        ["WITH", "WITH SYNTAX", "WITH COMPONENTS", "withdrawn"]
+    );
+    // A name does not bring what follows it, nor does a keyword bring the end of the module.
+    assert_eq!(completions(&clauses(), "NUL").1, ["NULL"]);
+    assert_eq!(completions(&clauses(), "id").1, ["id-x", "IDENTIFIER"]);
+}
+
+#[test]
+fn a_keyword_that_never_stands_alone_is_offered_with_the_next() {
+    assert_eq!(completions(&clauses(), "ENC").1, ["ENCODED BY"]);
+    assert_eq!(completions(&clauses(), "AN").1, ["ANY DEFINED BY"]);
+    // As typed it is a query of its own, so it stays.
+    assert_eq!(
+        completions(&clauses(), "ENCODED"),
+        (true, vec!["ENCODED".to_owned(), "ENCODED BY".to_owned()])
+    );
+}
+
+#[test]
+fn the_words_before_the_last_one_count() {
+    let corpus = clauses();
+    let both = vec!["WITH SYNTAX".to_owned(), "WITH COMPONENTS".to_owned()];
+    assert_eq!(completions(&corpus, "WITH SYN").1, ["WITH SYNTAX"]);
+    assert_eq!(completions(&corpus, "WITH "), (true, both));
+    // The spacing stays as typed, and the capitals become those of the corpus.
+    assert_eq!(completions(&corpus, "with  syn").1, ["WITH  SYNTAX"]);
+    assert_eq!(
+        completions(&corpus, "octet STRING (con").1,
+        ["OCTET STRING (CONTAINING"]
+    );
+    assert!(completions(&corpus, "SYNTAX WI").1.is_empty());
+}
+
+#[test]
+fn fields_and_names_with_hyphens_are_completed() {
+    assert_eq!(completions(&clauses(), "&").1, ["&a", "&b"]);
+    assert_eq!(completions(&clauses(), "id-").1, ["id-x"]);
+}
+
+#[test]
+fn text_that_no_word_can_follow_has_no_completions() {
+    for query in [
+        "",
+        "  ",
+        "WITH SYNTAX {",
+        "(1",
+        "-",
+        "\"WI",
+        "é",
+        "éWI",
+        "1WI",
+    ] {
+        assert!(completions(&clauses(), query).1.is_empty(), "{query}");
+    }
+}
+
+#[test]
+fn at_most_ten_completions_are_offered_the_frequent_first() {
+    let mut body: String = (10..30).map(|n| format!("Name{n} ::= NULL\n")).collect();
+    body.push_str("X ::= Name29");
+    let corpus = corpus(vec![rfc(1, "M", &body)]);
+    let offered = completions(&corpus, "Na").1;
+    assert_eq!(offered.len(), 10);
+    assert_eq!(offered[..2], ["Name29", "Name10"]);
 }
