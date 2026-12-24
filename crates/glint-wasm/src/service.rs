@@ -1,12 +1,13 @@
 //! What the web page asks of Glint, answered from the published data: checks, documents by name, and corpus queries.
 //! The answers are the JSON the page's `api.ts` reads.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use glint_check::{
-    CheckOptions, Config, DocumentRef, ImportSummary, Report, SeveritySetting, check_document,
-    check_extraction,
+    CheckOptions, Config, DocumentRef, ImportSummary, Report, SearchIndex, SeveritySetting,
+    check_document, check_extraction,
 };
 use glint_corpus::{
     AppliedErratum, ArtifactsData, Corpus, CorpusData, CorpusProvider, DataError, DocumentBlock,
@@ -16,7 +17,8 @@ use glint_corpus::{
 };
 use glint_diag::{Diagnostic, FileId, ImportedErrata};
 use glint_extract::{
-    BlockKind, DeclaredBlock, Format, SectionRef, detect_format, extract, extract_declared,
+    BlockKind, DeclaredBlock, Extraction, Format, SectionRef, detect_format, extract,
+    extract_declared,
 };
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +71,8 @@ pub type Result<T> = std::result::Result<T, ServiceError>;
 pub struct Service {
     corpus: Corpus,
     documents: Option<Documents>,
+    /// Built from the corpus by the first search.
+    search_index: OnceCell<SearchIndex>,
     /// `artifacts.json`, which the page loads when the workbench's Artifacts tab opens.
     pub(crate) artifacts: Option<ArtifactsData>,
 }
@@ -96,6 +100,7 @@ impl Service {
     pub fn load_corpus(&mut self, json: &[u8]) -> Result<CorpusResponse> {
         let data = CorpusData::from_json(json)?;
         self.corpus = Corpus::from_data(data);
+        self.search_index = OnceCell::new();
         if self
             .documents
             .as_ref()
@@ -123,6 +128,15 @@ impl Service {
 
     pub fn has_documents(&self) -> bool {
         self.documents.is_some()
+    }
+
+    pub(crate) fn documents_bin(&self) -> Option<&Documents> {
+        self.documents.as_ref()
+    }
+
+    pub(crate) fn search_index(&self) -> &SearchIndex {
+        self.search_index
+            .get_or_init(|| SearchIndex::build(&self.corpus))
     }
 
     pub fn corpus(&self) -> &Corpus {
@@ -215,13 +229,7 @@ impl Service {
             return Ok(response);
         }
         let blocks = documents.entry(&id).and_then(|e| e.blocks.as_deref());
-        let extraction = match (format, blocks) {
-            ("xml", _) => extract(text, Format::Xml),
-            (_, Some(blocks)) => {
-                extract_declared(text, &blocks.iter().map(declared_block).collect::<Vec<_>>())
-            }
-            _ => extract(text, Format::Text),
-        };
+        let extraction = extract_stored(text, format, blocks);
         let report = check_extraction(&id, text, extraction, &self.corpus, &options);
         let declared = report.format == Format::Text && blocks.is_some();
         let markup_findings = MarkupFindings::count(&report.markup_findings);
@@ -645,7 +653,7 @@ pub struct DocumentRequest {
     pub options: OptionsInput,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DocumentFormat {
     Text,
@@ -909,6 +917,21 @@ fn xml_side(erratum: &AppliedErratum) -> Option<AppliedErratum> {
         xml: None,
         ..erratum.clone()
     })
+}
+
+/// The ASN.1 of a document of `documents.bin`: `text`, stored as `format` with `blocks`.
+pub(crate) fn extract_stored(
+    text: &str,
+    format: &str,
+    blocks: Option<&[DocumentBlock]>,
+) -> Extraction {
+    match (format, blocks) {
+        ("xml", _) => extract(text, Format::Xml),
+        (_, Some(blocks)) => {
+            extract_declared(text, &blocks.iter().map(declared_block).collect::<Vec<_>>())
+        }
+        _ => extract(text, Format::Text),
+    }
 }
 
 /// A block of `documents.bin` as [`extract_declared`] takes it.

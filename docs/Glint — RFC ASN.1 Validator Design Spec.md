@@ -440,6 +440,7 @@ The binary is `glint`, built with `clap`. It carries no corpus: `glint corpus up
 | `glint corpus list [--filter <text>]` | List modules with RFC, OID and status |
 | `glint corpus show <name\|oid\|document>` | Print a module's text and metadata; a document is `rfc5280`, `X.509`, ... |
 | `glint corpus oid <dotted-oid>` | Who assigns this OID, and its parent arcs |
+| `glint corpus search <notation>... [--definition rfc5912#PKIX-CommonTypes-2009] [--format human\|json]` | Every place in the corpus modules that has the notation (`WITH SYNTAX`, `ATTRIBUTE`, `'&Type'`), and where a name is defined (see "Corpus search" below). Exit 1 when nothing matches, 2 when the query or the definition cannot be used |
 | `glint corpus update` | Download the latest published data to the user cache; without data, commands that need it say to run this |
 | `glint explain <code>` | Long description of a diagnostic code with examples |
 | `glint errata queue \| list N \| show N ID \| edit N ID \| prove <work file> \| record N ID --decision … \| check` | Triage the Verified errata of RFCs with ASN.1 and keep `corpus/errata` (see "RFC errata"): the queue (`new`, `changed`, `withdrawn`, `patch-fails`, `rescope`); every erratum of an RFC, whatever its status; an erratum with every place its text is in the RFC's modules, inline ASN.1 or prose; a work copy of the RFC's source; a proof that an edit adds no error or warning to any corpus module or to the RFC's inline ASN.1 (exit 1 on a loss); the decision, which writes the patch and the ledger row and rebases the RFC's higher patches; and a check of the data against the mirror. Offline; `--corpus-dir` and `--cache-dir` locate `corpus/` and `corpus/cache`. The `errata-triage` skill (`.claude/skills/`) drives a session |
@@ -472,6 +473,17 @@ The options:
 - **Imports by OID (`--rename`).** An import resolved by its OID to a module of another name (RFC 9882 imports `X509-ML-DSA-2024` with the OID RFC 9881 published as `X509-ML-DSA-2025`) is renamed to that module, in the `FROM` clause and in `Old.symbol` references.
 - **Placeholder arcs (`--renumber`).** An OID whose last arc has no number (`TBD`, `TBDMOD`, `name(TBD)`) gets the number the set or the corpus gives the same module (its header and every `FROM` clause that imports it) or value (`id-x OBJECT IDENTIFIER ::= { ... }`) elsewhere, or one from 10000 up when none does; two different numbers for one key are an error. Only modules of Internet-Drafts and input files are renumbered: a placeholder arc in a published document (RFC 1142's `isisoi` and `sc6`) is left as written with a warning, since only a correction of the document (an RFC erratum) can number it. Without `--renumber` the arcs are left as written, whatever numbers they have elsewhere.
 - **Built-in string types (`--builtin-strings`).** X.208 (1988) had no `UniversalString`, `BMPString` or `UTF8String`, so modules that keep to 1988 syntax and need them define them by hand with the universal tag a later edition gave the type: RFC 2459, 3280 and 5280's `PKIX1Explicit88` define all three, and RFC 2510, 2634, 4683 and 5272 define `UTF8String`, e.g. `UniversalString ::= [UNIVERSAL 28] IMPLICIT OCTET STRING`. In current ASN.1 these are built-in types: their names are reserved words (12.38) that no type reference may be (12.2.2), and no module may assign universal class tags (31.2.5), so a compiler of current ASN.1 rejects the definition. The built-in type has the same tag and encoding. The closure comments out (`/* */`, 12.6.4) each such definition whose type is exactly `[UNIVERSAL n] IMPLICIT OCTET STRING` with the type's own tag (28, 30, 12; X.680 8.4, Table 1), and every import of it from that module: the symbol, or the whole `SymbolsFromModule` when nothing else is imported from that module (RFC 5698's `DSSC` imports `UTF8String` alone), leaving `IMPORTS ;` if nothing remains (valid, 13.1). This is what RFC 5280's `PKIX1Implicit88` tells its reader to do "if 'new' types are supported". Any other definition of these names (another tag, another type) is left for the compiler to judge. They are correct 1988 ASN.1: `glint check` accepts them in the published modules that have them (`LEGACY_STRING_MODULES`) and reports `E123` anywhere else, while the closure comments them out in any module, since what it writes is for a compiler of current ASN.1.
+
+### Corpus search (`glint corpus search`)
+
+The search covers the modules of the corpus, not the prose of documents or ASN.1 outside a module. The web UI's Search page gives the same results.
+
+- **Matching is by token.** The query is split into tokens as a module is, and matches where the same tokens stand in a row. Line breaks and comments between them do not matter, nothing inside a comment or a string matches, and words match whole and in their exact capitalization. When nothing matches, the answer offers the capitalization the corpus has (`with syntax`: `WITH SYNTAX`).
+- **A single name** has its definitions first, each with its kind. Its other occurrences are marked when they are imports, exports, or not references at all: a component, an arc label, a module name, a word of a class's syntax.
+- **Narrowing to one definition** (`--definition`) keeps the occurrences that lead to it, with imports resolved as `glint check` resolves them. Those whose definition is not known, because an import is not found or the module does not parse, are listed apart. Names that are not references are left out.
+- **Order:** modules of current documents, then of drafts, then of obsoleted RFCs. Nothing is cut off.
+
+The index is built from `corpus.json` at the first search, not stored in it: reading every module and resolving its names takes a fraction of a second.
 
 ### Config file (`glint.toml`)
 
@@ -516,6 +528,8 @@ Every line of the header of `combined.asn` is an ASN.1 comment, whatever it quot
 | `modules(q, offset, limit)` | Search by name or OID substring | `{ total, offset, limit, modules: [...] }` |
 | `module(source, name, oid?)` | `oid` picks one of several modules of that name in the source | Module text and metadata |
 | `oid(dotted)` | — | Labels, assignments of this OID and its children across the corpus |
+| `search(query, definition?)` | `definition` is the `{ source, name, oid? }` of the module whose definition of the name to narrow to | `{ query, tokens, narrowed_to, definitions[], matches: { total, modules[] }, undetermined: { total, modules[] }, suggestions[] }`; the same as `glint corpus search --format json` |
+| `locate` | `{ source, module, oid?, first, last, format? }`, with the numbers of tokens in a corpus module | `{ span }`: where they are in the document's text or RFCXML, or `null` when the document differs from the module up to there (an override) |
 | `corpus()` | — | Code version, data build, counts |
 | `documents()` | — | The ids of the drafts and RFCs `checkDocument` opens: `{ documents: [...] }` |
 | `closure` | `{ source: "rfc5280" }` or `{ document: { content, name?, format? } }`, with `module?: { name, oid? }`, `rename`, `renumber`, `builtin_strings` | `{ result: "file", text, modules[], warnings[], ... }`, with `text` as `combined.asn` and each rewrite made, or `{ result: "problems", problems[] }`. An import that is not found is a warning, as with `--allow-missing` |
@@ -532,6 +546,7 @@ Data of another schema, or a file of another build than the pointer names, is re
 - **Inline feedback:** diagnostics become CodeMirror lint markers; clicking a snippet mismatch jumps to the module definition (secondary label).
 - **Inputs:** paste, file upload, or draft name/RFC number box, which suggests the drafts and RFCs of the corpus as the user types (`52`, `RFC 52` and `rfc52` find the same RFCs); choosing one with Enter or a click opens it. Re-check on demand plus debounced auto-check (800 ms) for documents under 1 MB; larger ones show a notice and wait for the Check button.
 - **Corpus browser:** search box over `modules`, modules open in the checker at their start line, and an OID lookup page.
+- **Search:** a page for "Corpus search", above. The query and the definition it is narrowed to are in the URL (`#search?q=ATTRIBUTE&in=rfc5912&module=PKIX-CommonTypes-2009`). A match opens its document in the checker with the match selected, or with the cursor at the start of the module when the text differs or was edited.
 - **Shareable state:** keep the draft name in the URL hash (`#draft-ietf-lamps-foo-03`); never put pasted content in the URL.
 
 ### Hosting

@@ -517,6 +517,73 @@ export interface ArtifactDetail extends ArtifactRow {
   text: string;
 }
 
+/** What a match is where it is written; `use` also for a match that is not a single name, `other` for a name that is
+ *  not a reference (a component, an arc label). */
+export type SearchRole = "definition" | "import" | "export" | "use" | "other";
+
+export type DefinitionKind = "type" | "class" | "value" | "value-set" | "object" | "object-set" | "macro" | "unknown";
+
+export interface FoundModule {
+  /** `rfc5912#PKIX-CommonTypes-2009`, with `@<oid>` when the document has another module of the name. */
+  label: string;
+  document: string;
+  edition: string | null;
+  name: string;
+  oid: string | null;
+  draft: boolean;
+  obsoleted_by: number[];
+}
+
+export interface SearchOccurrence {
+  role: SearchRole;
+  /** The number of the first matching token in the module, from 0. */
+  token: number;
+  line: number;
+  column: number;
+  /** The text of the match's lines, before, in and after the match. */
+  before: string;
+  matched: string;
+  after: string;
+}
+
+export interface SearchDefinition {
+  module: FoundModule;
+  kind: DefinitionKind;
+  occurrence: SearchOccurrence;
+}
+
+export interface ModuleMatches {
+  module: FoundModule;
+  occurrences: SearchOccurrence[];
+}
+
+export interface SearchMatches {
+  total: number;
+  modules: ModuleMatches[];
+}
+
+export interface SearchResults {
+  query: string;
+  /** The number of tokens in the query, and so in each match. */
+  tokens: number;
+  narrowed_to: string | null;
+  definitions: SearchDefinition[];
+  /** The matches that are not definitions; when narrowed, those that lead to the chosen one. */
+  matches: SearchMatches;
+  undetermined: SearchMatches;
+  suggestions: string[];
+}
+
+/** Tokens of a corpus module, by their numbers in it, to find in the document. */
+export interface LocateRequest {
+  source: string;
+  module: string;
+  oid?: string;
+  first: number;
+  last: number;
+  format?: "text" | "xml";
+}
+
 export interface CheckOptions {
   snippets?: boolean;
   pins?: Record<string, string>;
@@ -541,6 +608,8 @@ export type Method =
   | "modules"
   | "module"
   | "oid"
+  | "search"
+  | "locate"
   | "complete"
   | "decode"
   | "types"
@@ -674,6 +743,12 @@ export const api = {
   module: (source: string, name: string, oid?: string) => call<ModuleDetail>("module", [source, name, oid ?? null]),
   /** `names` are the names written for the arcs, with an empty string for a bare number. */
   oid: (dotted: string, names: string[] = []) => call<OidResponse>("oid", [dotted, names]),
+  /** Finds ASN.1 notation in the corpus modules; `definition` keeps the uses of that module's definition of the name. */
+  search: (query: string, definition?: ModuleRef, signal?: AbortSignal) =>
+    call<SearchResults>("search", [definition ? { query, definition } : { query }], signal),
+  /** Where tokens of a corpus module are in its document, in bytes; `null` when the document's text differs. */
+  locate: (request: LocateRequest, signal?: AbortSignal) =>
+    call<{ span: { start: number; end: number } | null }>("locate", [request], signal),
   complete: (text: string, name: string | null, format: FormatName | null, position: number, signal?: AbortSignal) =>
     call<CompletionResponse>("complete", [text, name, format, position], signal),
   /** Decodes `bytes`: PEM or base64 text (UTF-8), or DER. */

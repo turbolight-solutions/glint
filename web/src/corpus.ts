@@ -1,5 +1,5 @@
 import { type CorpusResponse, type ModuleListItem, type OidAssignment, api, documentTitle } from "./api";
-import { debounce, h, replace } from "./dom";
+import { debounce, h, message, replace } from "./dom";
 import { type Sort, type SortKey, formatSort, nextSort, sortModules } from "./modulesort";
 import { parseOid } from "./oid";
 import { corpusHash, moduleHash, oidHash } from "./router";
@@ -13,10 +13,6 @@ const STATUS_BADGE: Record<ModuleListItem["status"], string> = {
 
 export function statusBadge(status: ModuleListItem["status"]): HTMLElement {
   return h("span", { class: `badge ${STATUS_BADGE[status]}` }, status);
-}
-
-function message(text: string, kind = "text-secondary"): HTMLElement {
-  return h("div", { class: `p-3 ${kind}` }, text);
 }
 
 const PAGE_SIZE = 50;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { corpusHash, draftHash, hashForTarget, moduleHash, parseHash, rfcHash, rootRoute, targetQuery, workbenchHash } from "./router";
+import { corpusHash, draftHash, hashForTarget, moduleHash, parseHash, rfcHash, rootRoute, searchHash, targetQuery, workbenchHash } from "./router";
 
 describe("parseHash", () => {
   it("defaults to the checker", () => {
@@ -60,6 +60,27 @@ describe("parseHash", () => {
   it("opens a module of another standards body as a document of its own", () => {
     expect(moduleHash("X.509", "Itu1")).toBe("#X.509?module=Itu1");
     expect(parseHash(moduleHash("X.509", "Itu1", "2.5.1.1.7"))).toEqual({ view: "checker", document: "X.509", module: "Itu1", moduleOid: "2.5.1.1.7" });
+  });
+
+  it("reads the tokens of a module that a checker link points at", () => {
+    const tokens = { first: 12, last: 13 };
+    expect(moduleHash("rfc5280", "M", null, tokens)).toBe("#rfc5280?module=M&tokens=12-13");
+    expect(parseHash(moduleHash("rfc5280", "M", "1.2", tokens))).toEqual({ view: "checker", rfc: 5280, module: "M", moduleOid: "1.2", tokens });
+    expect(parseHash(moduleHash("X.509", "M", null, tokens))).toEqual({ view: "checker", document: "X.509", module: "M", tokens });
+    expect(parseHash("#draft-a-b-01.xml?module=M&tokens=1-1")).toEqual({ view: "checker", draft: "draft-a-b-01", xml: true, module: "M", tokens: { first: 1, last: 1 } });
+    expect(parseHash("#rfc5280?module=M&tokens=x")).toEqual({ view: "checker", rfc: 5280, module: "M" });
+    expect(parseHash("#rfc5280?tokens=1-2")).not.toHaveProperty("tokens");
+  });
+
+  it("keeps a search and its definition in the URL, whatever characters they have", () => {
+    expect(parseHash("#search")).toEqual({ view: "search", q: "" });
+    expect(searchHash("")).toBe("#search");
+    for (const q of ["WITH SYNTAX", "&Type", "{ a | b }", "50% #1 ?+", 'x "é"']) {
+      expect(parseHash(searchHash(q))).toEqual({ view: "search", q });
+      const definition = { source: "X.501", name: "Info", oid: "2.5.1" };
+      expect(parseHash(searchHash(q, definition))).toEqual({ view: "search", q, definition });
+    }
+    expect(parseHash("#search?q=T&in=rfc1")).toEqual({ view: "search", q: "T" });
   });
 
   it("ignores anything that is not a route", () => {

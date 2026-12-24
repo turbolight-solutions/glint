@@ -286,6 +286,17 @@ impl<'c> ModuleGraph<'c> {
         Some(id)
     }
 
+    /// Loads every module of the corpus and the built-in classes, and resolves all imports. Returns the id of each
+    /// corpus module, by its index in the corpus; `None` for a text with no module in it.
+    pub fn load_corpus(&mut self) -> Vec<Option<ModuleId>> {
+        let ids = (0..self.corpus.modules().len())
+            .map(|record| self.load_corpus_module(record))
+            .collect();
+        self.resolve_all();
+        self.load_builtin();
+        ids
+    }
+
     /// Loads the corpus module that an import finds, or the copy to use in its place.
     fn load_imported(&mut self, record: usize) -> Option<ModuleId> {
         let record = self.copies.get(&record).copied().unwrap_or(record);
@@ -633,6 +644,11 @@ impl<'c> ModuleGraph<'c> {
             via_clause: Some(clause),
             ambiguous: false,
         })
+    }
+
+    /// What `name` of the import clause `clause` of `from` refers to.
+    pub fn imported_from(&self, from: ModuleId, clause: usize, name: &str) -> Found {
+        self.follow_import(from, clause, name, MAX_FOLLOW)
     }
 
     fn follow_import(&self, from: ModuleId, clause: usize, name: &str, budget: usize) -> Found {

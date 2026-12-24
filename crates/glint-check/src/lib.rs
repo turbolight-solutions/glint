@@ -7,6 +7,7 @@ mod closure_text;
 mod config;
 mod decode;
 mod pipeline;
+mod search;
 mod source;
 
 pub use closure::{
@@ -22,6 +23,10 @@ pub use decode::{
 pub use pipeline::{
     BlockSummary, CheckOptions, ImportSummary, ModuleSummary, OtherDocument, Report,
     check_document, check_extraction, document_id,
+};
+pub use search::{
+    Definition, DefinitionKind, FoundModule, Matches, ModuleMatches, Occurrence,
+    Role as SearchRole, SearchError, SearchIndex, SearchResults, search,
 };
 pub use source::{
     DocumentRef, RefError, draft_urls, latest_revision_url, revision_from_datatracker, rfc_urls,
