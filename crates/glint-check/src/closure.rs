@@ -741,8 +741,11 @@ impl Walk {
         }
     }
 
+    /// The imports that no module answers, one for each name and identifier. The identifier is compared by its value,
+    /// or as written when it has none, and shown as the first importer writes it.
     fn missing(&self, graph: &ModuleGraph<'_>) -> Vec<MissingImport> {
-        let mut missing: BTreeMap<String, (Option<String>, Vec<String>)> = BTreeMap::new();
+        type Key = (String, Option<Oid>, Option<String>);
+        let mut missing: BTreeMap<Key, MissingImport> = BTreeMap::new();
         for &id in &self.order {
             let Some(module) = graph.module(id) else {
                 continue;
@@ -758,22 +761,21 @@ impl Walk {
                         AssignedId::Oid { group } => squash(&group.text().to_string()),
                         AssignedId::Defined { name, .. } => name.clone(),
                     });
+                let value = resolved.assigned_oid.clone();
+                let written = identifier.clone().filter(|_| value.is_none());
                 let entry = missing
-                    .entry(clause.module_name.clone())
-                    .or_insert_with(|| (identifier, Vec::new()));
-                if !entry.1.contains(&module.model.name) {
-                    entry.1.push(module.model.name.clone());
+                    .entry((clause.module_name.clone(), value, written))
+                    .or_insert_with(|| MissingImport {
+                        name: clause.module_name.clone(),
+                        identifier,
+                        importers: Vec::new(),
+                    });
+                if !entry.importers.contains(&module.model.name) {
+                    entry.importers.push(module.model.name.clone());
                 }
             }
         }
-        missing
-            .into_iter()
-            .map(|(name, (identifier, importers))| MissingImport {
-                name,
-                identifier,
-                importers,
-            })
-            .collect()
+        missing.into_values().collect()
     }
 }
 
