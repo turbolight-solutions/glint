@@ -6,6 +6,7 @@ import {
   type AppliedErratum,
   type CheckOptions,
   type CheckResponse,
+  type ClosureTarget,
   type Diagnostic,
   type ErrataFailure,
   type FormatName,
@@ -19,6 +20,7 @@ import {
   moduleLabel,
 } from "./api";
 import { append, debounce, h, replace } from "./dom";
+import { openExport } from "./export";
 import { OffsetMap } from "./offsets";
 import { draftHash, hashForTarget, moduleHash, oidHash, type Route, rfcHash, workbenchHash } from "./router";
 import { createTabStrip, nextActive } from "./tabs";
@@ -26,6 +28,9 @@ import { createTabStrip, nextActive } from "./tabs";
 const AUTO_CHECK_MS = 500;
 const AUTO_CHECK_MAX_BYTES = 1_000_000;
 const MAX_UPLOAD_BYTES = 8_000_000;
+
+/** The syntax errors of the design spec: E001 (parser), E010 (lexer), E011 (reserved word as a name). */
+const SYNTAX_ERRORS: ReadonlySet<string> = new Set(["E001", "E010", "E011"]);
 
 const SEVERITY_BADGE: Record<Diagnostic["severity"], string> = {
   error: "text-bg-danger",
@@ -85,6 +90,11 @@ interface Tab {
    *  examples in the workbench. */
   corpusDocument: string | null;
   /**
+   * What the tab was opened from, if from the corpus, and the text it had then: while the editor holds that text, an
+   * export takes the corpus's modules, so it is the file `glint closure` writes.
+   */
+  origin: { source: string; module?: { name: string; oid?: string }; text: string } | null;
+  /**
    * For such a document: the route of its other view (the RFCXML from the text, the text from the RFCXML). A check of the
    * text view's edited text reads it with the text heuristics, not with the blocks the RFCXML marks.
    */
@@ -125,6 +135,8 @@ export function createChecker(root: HTMLElement): CheckerView {
   let programmatic = false;
   // A hash the Open button set itself; its `hashchange` has already been acted on.
   let handledHash = "";
+  // Counts the clicks on an export button: when an export has to wait for a check, only the last click opens a dialog.
+  let exportClicks = 0;
 
   const target = h("input", {
     class: "form-control",
@@ -237,6 +249,7 @@ export function createChecker(root: HTMLElement): CheckerView {
       errata: null,
       xmlSource: null,
       corpusDocument: null,
+      origin: null,
       otherView: null,
       fetching: false,
       pendingModule: null,
@@ -374,18 +387,20 @@ export function createChecker(root: HTMLElement): CheckerView {
     return { mine: ++tab.sequence, signal: run.signal };
   }
 
-  async function runCheck(tab: Tab): Promise<void> {
+  /** Checks a tab's text; false when the check failed, which the tab then shows. */
+  async function runCheck(tab: Tab): Promise<boolean> {
     const { mine, signal } = startRun(tab);
     const text = textOf(tab);
     setStatus(tab, "Checking…");
     try {
       const response = await api.check(text, tab.name ?? "document", selectedFormat(tab), options(), signal);
-      if (mine !== tab.sequence) return;
-      apply(tab, response, text);
+      if (mine === tab.sequence) apply(tab, response, text);
+      return true;
     } catch (error) {
-      if (mine !== tab.sequence || (error instanceof DOMException && error.name === "AbortError")) return;
+      if (mine !== tab.sequence || (error instanceof DOMException && error.name === "AbortError")) return true;
       setStatus(tab, "");
       setError(tab, describe(error));
+      return false;
     }
   }
 
@@ -431,6 +446,7 @@ export function createChecker(root: HTMLElement): CheckerView {
       };
       tab.xmlSource = response.document.xml_source ?? null;
       tab.corpusDocument = response.document.name.replace(/\.xml$/, "");
+      tab.origin = { source: tab.corpusDocument, text: textOf(tab) };
       const other = response.document.other_format;
       const document = route.rfc !== undefined ? { rfc: route.rfc } : { draft: route.draft ?? "" };
       tab.otherView = other ? { view: "checker", ...document, ...(other === "xml" ? { xml: true } : {}) } : null;
@@ -467,6 +483,7 @@ export function createChecker(root: HTMLElement): CheckerView {
     if (isActive(tab)) renderViewLinks(tab);
     edit(tab, () => highlightingSpec(true));
     edit(tab, (state) => replaceTextSpec(state, module.text));
+    tab.origin = { source: document, module: { name, oid }, text: textOf(tab) };
     syncChrome(tab);
     await runCheck(tab);
   }
@@ -664,6 +681,83 @@ export function createChecker(root: HTMLElement): CheckerView {
     moduleViews = [];
   }
 
+  function exportButton(label: string, title: string, start: () => Promise<void>, extra = ""): HTMLElement {
+    return h(
+      "button",
+      {
+        class: `btn btn-sm btn-outline-primary export-button ${extra}`.trim(),
+        type: "button",
+        title,
+        // In a module's summary, the click would otherwise also open or close its panel.
+        onclick: (event) => {
+          event.preventDefault();
+          void start();
+        },
+      },
+      label,
+    );
+  }
+
+  /**
+   * The check of the text a tab holds now, made first if it changed since the last one; null when it failed, or is no
+   * longer `wanted`.
+   */
+  async function currentCheck(tab: Tab, wanted: () => boolean): Promise<CheckResponse | null> {
+    // A check that another one replaced (auto-check, say) leaves the result as it was, so ask again.
+    while (tab.result?.text !== textOf(tab)) {
+      if (!(await runCheck(tab)) || !wanted()) return null;
+    }
+    return tab.result?.response ?? null;
+  }
+
+  /** How many syntax errors a check found in some modules, or in all of the document. */
+  function syntaxErrorsIn(response: CheckResponse, modules: ModuleInfo[] | null): number {
+    const documentId = response.files.find((f) => f.kind === "document")?.id;
+    const parts = modules ?? response.blocks.filter((b) => b.kind !== "fragment");
+    return response.diagnostics.filter(
+      ({ code, primary }) =>
+        SYNTAX_ERRORS.has(code) &&
+        primary.file === documentId &&
+        parts.some((part) => primary.span.start >= part.start && primary.span.start <= part.end),
+    ).length;
+  }
+
+  /** Opens the export dialog for one module of a tab, or for all of them. */
+  async function startExport(tab: Tab, clicked: ModuleInfo | null): Promise<void> {
+    const click = ++exportClicks;
+    const wanted = () => click === exportClicks && tabs.includes(tab) && !tab.fetching;
+    if (!wanted()) return;
+    const response = await currentCheck(tab, wanted);
+    if (!response) return;
+    const named = response.modules.filter((m) => m.name === clicked?.name);
+    const module = clicked && (named.find((m) => m.oid === clicked.oid) ?? named[0] ?? clicked);
+    const part = module ? { module: { name: module.name, ...(module.oid ? { oid: module.oid } : {}) } } : {};
+    const text = textOf(tab);
+    const origin = tab.origin?.text === text ? tab.origin : null;
+    const name = tab.name ?? "document";
+    const document: UserDocument = {
+      content: text,
+      name: tab.origin && !origin ? `${name} (edited)` : name,
+      format: response.document.format,
+    };
+    // A module's source is labelled `rfc5280#Name`, with `@` and its OID when the document has several of the name.
+    const labels = [document.name, ...(origin ? [origin.source] : [])].map((label) => `${label}#`);
+    const isSource = (source: string, m: ModuleInfo) =>
+      labels.some((label) => source === `${label}${m.name}` || source === `${label}${m.name}@${m.oid}`);
+    const ofText: ClosureTarget = { document, ...part };
+    openExport({
+      title: module && !origin?.module ? `${module.name} of ${document.name}` : (document.name ?? name),
+      ...(origin
+        ? { target: { source: origin.source, ...(origin.module ? { module: origin.module } : part) }, fallback: ofText }
+        : { target: ofText }),
+      nameParts: origin
+        ? [origin.source, origin.module?.name ?? module?.name]
+        : [name.replace(/\.(xml|md|markdown|asn1?|txt)$/i, ""), module?.name, tab.origin ? "edited" : undefined],
+      syntaxErrors: (sources) =>
+        syntaxErrorsIn(response, module && response.modules.filter((m) => m === module || sources.some((s) => isSource(s, m)))),
+    });
+  }
+
   /** One collapsible panel per module; its read-only view is only built once the panel is open. */
   function modulePanel(tab: Tab, response: CheckResponse, offsets: OffsetMap, m: ModuleInfo, jump: (start: number) => (event: Event) => void): HTMLElement {
     const from = offsets.toIndex(m.start);
@@ -687,6 +781,7 @@ export function createChecker(root: HTMLElement): CheckerView {
         m.oid ? h("a", { class: "font-monospace small", href: oidHash(m.oid) }, m.oid) : null,
         m.section ? h("span", { class: "small text-secondary" }, `section ${m.section}`) : null,
         moduleStatus(response, m.start, m.end),
+        exportButton("Export…", `Export ${m.name} and everything it imports as one file`, () => startExport(tab, m), "ms-auto"),
       ),
       host,
     );
@@ -717,7 +812,16 @@ export function createChecker(root: HTMLElement): CheckerView {
       modulesPane,
       response.modules.length === 0
         ? h("div", { class: "p-3 text-secondary" }, "No ASN.1 modules were found in this document.")
-        : h("div", {}, ...response.modules.map((m) => modulePanel(tab, response, offsets, m, jump))),
+        : h(
+            "div",
+            {},
+            h(
+              "div",
+              { class: "d-flex justify-content-end px-2 py-2 border-bottom" },
+              exportButton("Export all modules…", "Export these modules and everything they import as one file", () => startExport(tab, null)),
+            ),
+            ...response.modules.map((m) => modulePanel(tab, response, offsets, m, jump)),
+          ),
       fragments.length === 0
         ? null
         : h(
@@ -1008,6 +1112,7 @@ export function createChecker(root: HTMLElement): CheckerView {
     tab.errata = null;
     tab.xmlSource = null;
     tab.corpusDocument = null;
+    tab.origin = null;
     tab.otherView = null;
     setError(tab, null);
     edit(tab, () => highlightingSpec(tab.format === "bare"));

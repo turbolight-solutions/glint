@@ -31,7 +31,7 @@ import {
   sortArtifacts,
 } from "./artifactsort";
 import { createCombobox } from "./combobox";
-import { debounce, h, replace } from "./dom";
+import { debounce, h, replace, saveFile } from "./dom";
 import { type EditorHandle, createEditor } from "./editor";
 import { CHECKER_SOURCE, type WorkbenchRoute, type WorkbenchTab, hashForTarget, moduleHash, rootRoute, workbenchHash } from "./router";
 import { byteOwners, flatten, formatSize, fromBase64, holdsContents, shortType, tagText, valueText } from "./tlv";
@@ -96,15 +96,6 @@ function describe(error: unknown): string {
 }
 
 const isAbort = (error: unknown): boolean => error instanceof DOMException && error.name === "AbortError";
-
-function saveFile(name: string, data: BlobPart, type: string): void {
-  const url = URL.createObjectURL(new Blob([data], { type }));
-  const link = h("a", { href: url, download: name, hidden: true });
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 function findingBadge(finding: DecodeFinding): HTMLElement {
   return h("span", { class: `badge ${SEVERITY_BADGE[finding.severity]}`, title: finding.message }, finding.code);

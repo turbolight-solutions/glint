@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { ApiError, type CheckResponse, type ModuleInfo, setBackend } from "./api";
+import { ApiError, type CheckResponse, type ClosureResponse, type ModuleInfo, setBackend } from "./api";
 import { createChecker } from "./checker";
-import { useBackend } from "./test-backend";
+import { stubDialogs, useBackend } from "./test-backend";
 
 const RESPONSE: CheckResponse = {
   schema_version: 1,
@@ -81,6 +81,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  document.querySelector("dialog")?.remove();
   setBackend(null);
   vi.unstubAllGlobals();
 });
@@ -830,5 +831,218 @@ describe("the two views of a draft from RFCXML", () => {
     await vi.waitFor(() => expect(editorText(root)).toBe(XML));
     expect(call.mock.calls[0]?.[1][0]).toEqual(expect.objectContaining({ draft: DRAFT, format: "xml" }));
     expect(activeTitle(root)).toBe(`${DRAFT}.xml`);
+  });
+});
+
+describe("exporting modules", () => {
+  const CONTENT = "Top { 1 2 3 } DEFINITIONS ::= BEGIN END\nBase DEFINITIONS ::= BEGIN END\n";
+  const syntaxError = (start: number) => ({
+    code: "E001",
+    severity: "error" as const,
+    message: "unexpected token",
+    primary: { file: 0, span: { start, end: start + 1 }, line_col: [1, 1] as [number, number], section: null, text: null },
+    secondary: [],
+    notes: [],
+    help: null,
+  });
+
+  /** A backend whose documents hold `Top` and `Base`; `closures` gets the requests for an export. */
+  function exportBackend(
+    options: { modules?: ModuleInfo[]; diagnostics?: CheckResponse["diagnostics"]; closure?: ClosureResponse } = {},
+  ) {
+    stubDialogs();
+    const base = CONTENT.indexOf("Base");
+    const modules = options.modules ?? [
+      { name: "Top", oid: "1.2.3", section: null, start: 0, end: base - 1, imports: [] },
+      { name: "Base", oid: null, section: null, start: base, end: CONTENT.length, imports: [] },
+    ];
+    const closures: unknown[] = [];
+    const call = useBackend((method, args) => {
+      if (method === "closure") {
+        closures.push(args[0]);
+        return options.closure ?? { result: "problems", problems: [] };
+      }
+      if (method === "module") return { text: CONTENT };
+      const request = args[0] as { rfc?: number; name?: string };
+      const document = { name: request.rfc ? `rfc${request.rfc}` : (request.name ?? "x"), format: "text" as const, content: CONTENT };
+      const blocks = modules.map(({ start, end }) => ({ kind: "module" as const, section: null, title: null, start, end, line: 1, column: 1 }));
+      return { ...RESPONSE, document, blocks, modules, diagnostics: options.diagnostics ?? [] };
+    });
+    return { call, closures };
+  }
+
+  const buttons = (root: HTMLElement) => [...root.querySelectorAll<HTMLButtonElement>("#pane-modules .export-button")];
+  const REWRITES = { rename: true, renumber: true, builtin_strings: true };
+
+  async function openRfc(): Promise<HTMLElement> {
+    const root = mount();
+    createChecker(root).show({ view: "checker", rfc: 1000 });
+    await vi.waitFor(() => expect(buttons(root)).toHaveLength(3));
+    return root;
+  }
+
+  function type(root: HTMLElement, text: string): void {
+    const view = mainView(root);
+    view.dispatch({ changes: { from: view.state.doc.length, insert: text } });
+  }
+
+  it("exports an unedited RFC from the corpus", async () => {
+    const { closures } = exportBackend();
+    const root = await openRfc();
+    expect(buttons(root).map((b) => b.textContent)).toEqual(["Export all modules…", "Export…", "Export…"]);
+    buttons(root)[0]?.click();
+    await vi.waitFor(() => expect(closures).toEqual([{ source: "rfc1000", ...REWRITES }]));
+    expect(document.querySelector("dialog")?.textContent).toContain("Export rfc1000");
+  });
+
+  it("exports one module by its name and OID, and leaves its panel closed", async () => {
+    const { closures } = exportBackend();
+    const root = await openRfc();
+    buttons(root)[1]?.click();
+    await vi.waitFor(() => expect(closures).toEqual([{ source: "rfc1000", module: { name: "Top", oid: "1.2.3" }, ...REWRITES }]));
+    expect([...root.querySelectorAll<HTMLDetailsElement>(".module-panel")].map((p) => p.open)).toEqual([false, false]);
+  });
+
+  it("exports the text once it is edited, after checking it again", async () => {
+    const { call, closures } = exportBackend();
+    const root = await openRfc();
+    withoutAutoCheck(root);
+    type(root, "-- mine");
+    buttons(root)[2]?.click();
+    await vi.waitFor(() => expect(closures).toHaveLength(1));
+    expect(call.mock.calls.map((c) => c[0])).toEqual(["checkDocument", "check", "closure"]);
+    expect(closures[0]).toEqual({
+      document: { content: `${CONTENT}-- mine`, name: "rfc1000 (edited)", format: "text" },
+      module: { name: "Base" },
+      ...REWRITES,
+    });
+  });
+
+  it("checks again when the text changes during the check before an export", async () => {
+    const { call, closures } = exportBackend();
+    const root = await openRfc();
+    withoutAutoCheck(root);
+    type(root, "a");
+    const answer = call.getMockImplementation();
+    call.mockImplementationOnce((method, args, signal) => {
+      type(root, "b");
+      return answer?.(method, args, signal) as Promise<unknown>;
+    });
+    buttons(root)[0]?.click();
+    await vi.waitFor(() => expect(closures).toHaveLength(1));
+    expect(call.mock.calls.map((c) => c[0])).toEqual(["checkDocument", "check", "check", "closure"]);
+    expect(closures[0]).toMatchObject({ document: { content: `${CONTENT}ab` } });
+  });
+
+  it("opens one dialog for two clicks", async () => {
+    const { closures } = exportBackend();
+    const root = await openRfc();
+    withoutAutoCheck(root);
+    type(root, "x");
+    buttons(root)[1]?.click();
+    buttons(root)[2]?.click();
+    await vi.waitFor(() => expect(closures).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(closures).toMatchObject([{ module: { name: "Base" } }]);
+    expect(document.querySelectorAll("dialog")).toHaveLength(1);
+  });
+
+  it("exports the tab it was clicked in, though another is shown by then", async () => {
+    const { call, closures } = exportBackend();
+    const root = await openRfc();
+    withoutAutoCheck(root);
+    type(root, "x");
+    const answer = call.getMockImplementation();
+    let release = (): void => {};
+    call.mockImplementationOnce(async (method, args, signal) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return answer?.(method, args, signal);
+    });
+    buttons(root)[0]?.click();
+    (root.querySelector(".doc-tab-add") as HTMLElement).click();
+    release();
+    await vi.waitFor(() => expect(closures).toHaveLength(1));
+    expect(document.querySelector("dialog")?.textContent).toContain("Export rfc1000 (edited)");
+  });
+
+  it("exports the one that was clicked of two modules of one name", async () => {
+    const twin = (oid: string, start: number): ModuleInfo => ({ name: "Twin", oid, section: null, start, end: start + 9, imports: [] });
+    const { closures } = exportBackend({ modules: [twin("1.2.3", 0), twin("1.2.4", 40)] });
+    const root = await openRfc();
+    buttons(root)[2]?.click();
+    await vi.waitFor(() => expect(closures).toMatchObject([{ module: { name: "Twin", oid: "1.2.4" } }]));
+  });
+
+  it("opens nothing when the check before an export fails", async () => {
+    const { call, closures } = exportBackend();
+    const root = await openRfc();
+    withoutAutoCheck(root);
+    type(root, "x");
+    call.mockImplementation(async () => {
+      throw new ApiError("worker", "it broke");
+    });
+    buttons(root)[0]?.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("it broke"));
+    expect(closures).toEqual([]);
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("exports a module of another standards body from its own document", async () => {
+    const { closures } = exportBackend();
+    const root = mount();
+    createChecker(root).show({ view: "checker", document: "X.501", module: "Top" });
+    await vi.waitFor(() => expect(buttons(root)).toHaveLength(3));
+    buttons(root)[0]?.click();
+    await vi.waitFor(() => expect(closures).toEqual([{ source: "X.501", module: { name: "Top" }, ...REWRITES }]));
+  });
+
+  it("offers no export when there is no module", async () => {
+    exportBackend({ modules: [] });
+    const root = mount();
+    createChecker(root).show({ view: "checker", rfc: 1000 });
+    await vi.waitFor(() => expect(root.textContent).toContain("No ASN.1 modules were found"));
+    expect(buttons(root)).toHaveLength(0);
+  });
+
+  it("counts the syntax errors of what is exported", async () => {
+    exportBackend({ diagnostics: [syntaxError(3), ...RESPONSE.diagnostics] });
+    const root = await openRfc();
+    buttons(root)[1]?.click();
+    await vi.waitFor(() => expect(document.querySelector("dialog")?.textContent).toContain("1 syntax error "));
+    document.querySelector("dialog")?.remove();
+    buttons(root)[2]?.click();
+    await vi.waitFor(() => expect(document.querySelector("dialog")).not.toBeNull());
+    expect(document.querySelector("dialog")?.textContent).not.toContain("syntax error");
+  });
+
+  it("counts the syntax errors of a module that the exported one imports", async () => {
+    const closure: ClosureResponse = {
+      result: "file",
+      text: "",
+      modules: [
+        { name: "Base-rfc1000", role: "dependency", source: "rfc1000#Base" },
+        { name: "Top", role: "input", source: "rfc1000#Top" },
+      ],
+      module_renames: [],
+      renames: [],
+      arcs: [],
+      builtin_definitions: [],
+      builtin_imports: [],
+      cycles: [],
+      warnings: [],
+    };
+    exportBackend({ diagnostics: [syntaxError(CONTENT.indexOf("Base") + 2)], closure });
+    const root = await openRfc();
+    buttons(root)[1]?.click();
+    await vi.waitFor(() => expect(document.querySelector("dialog")?.textContent).toContain("1 syntax error "));
+  });
+
+  it("counts every syntax error of the document, and none of a corpus file, when all modules are exported", async () => {
+    const elsewhere = syntaxError(3);
+    elsewhere.primary.file = 1;
+    exportBackend({ diagnostics: [syntaxError(3), syntaxError(CONTENT.indexOf("Base") + 2), elsewhere] });
+    const root = await openRfc();
+    buttons(root)[0]?.click();
+    await vi.waitFor(() => expect(document.querySelector("dialog")?.textContent).toContain("2 syntax errors "));
   });
 });

@@ -212,3 +212,51 @@ main { flex: 1 1 auto; min-height: 0; }
 }
 .combobox-menu { top: 100%; left: 0; right: 0; max-height: 20rem; overflow-y: auto; }
 .combobox-menu .dropdown-item { cursor: pointer; }
+
+/* Fixed at the top, so it only grows downwards: were it centred, the text that hovering over (?) shows would move the
+   (?) away from the pointer. */
+.export-dialog {
+  margin-top: 1rem;
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1.25rem 1.25rem 0;
+  overflow: auto;
+  color: var(--bs-body-color);
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+}
+@media (max-width: 575.98px) {
+  /* The page can be wider than a phone's screen, and centring would be in that width. */
+  .export-dialog { margin-left: 1rem; }
+}
+.export-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.export-list { max-height: 12rem; overflow: auto; overflow-wrap: anywhere; }
+.export-help {
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--bs-secondary-color);
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.export-help:hover, .export-help[aria-expanded="true"] { color: var(--bs-primary); }
+/* Touch has no hover, and a tap would leave one behind: there a tap on (?) pins the text. */
+.export-help-text { display: none; }
+.export-help-text.pinned, .export-help:focus-visible + .export-help-text { display: block; }
+@media (hover: hover) {
+  .export-help:hover + .export-help-text { display: block; }
+}
+.export-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem 0;
+  background: var(--bs-body-bg);
+  border-top: 1px solid var(--bs-border-color);
+}

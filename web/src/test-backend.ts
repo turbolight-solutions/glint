@@ -7,3 +7,14 @@ export function useBackend(handler: (method: Method, args: unknown[]) => unknown
   setBackend({ call });
   return call;
 }
+
+/** jsdom has no modal dialogs: opening one sets `open`, and closing it fires `close`, at once. */
+export function stubDialogs(): void {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+}

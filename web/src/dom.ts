@@ -51,3 +51,13 @@ export function safeStorage(): Storage | null {
     return null;
   }
 }
+
+/** Has the browser download `data` as a file. */
+export function saveFile(name: string, data: BlobPart, type: string): void {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const link = h("a", { href: url, download: name, hidden: true });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
