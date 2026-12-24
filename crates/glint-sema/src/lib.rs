@@ -12,6 +12,7 @@ pub mod ir;
 mod legacy;
 mod model;
 mod names;
+mod occurrences;
 mod sem;
 mod snippet;
 pub mod typemodel;
@@ -36,6 +37,7 @@ pub use model::{
     SymbolKind, syntax_era,
 };
 pub use names::{is_registered_anywhere, registered_arc, validate_arcs};
+pub use occurrences::{NameOccurrence, NameRole, NameTarget, name_occurrences};
 pub use sem::{ClassInfo, ClassRes, Field, FieldKind, Kind, Sem, SymRef};
 pub use snippet::{SnippetOptions, is_ignored, reverse_check};
 

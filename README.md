@@ -17,7 +17,7 @@ The full design is in [`docs/`](docs/). Work follows the milestones in that spec
 | M3 — Corpus, imports, core semantics | `corpus-build`, the published data (`corpus.json`, `documents.bin`, schema and build id), overrides, active Internet-Drafts, import resolution, checks `W100`, `E101`–`E135`, `W140`, the OID label table (`W142`–`W144`, `I145`), `glint check`, `glint corpus` |
 | M4 — X.681, X.682, X.683 | information object classes, objects and object sets with `WITH SYNTAX`, table and component relation constraints, parameterization, checks `E150`–`E168`, `W169`–`W173`, `E180`–`E185`, the resolved type model (`glint_sema::typemodel`) |
 | M5 — Snippet consistency | X.680 Annex C.3 normal-form comparison of the assignments quoted in the text with the module definitions (`E300`, `W301`, `W302`, `I303`, `W304`, optional `W310`), `-- glint:` directives and elision comments |
-| M6 — Web UI | a static site: `glint-wasm` in a Web Worker over the published data, TypeScript frontend (CodeMirror with completion, Bootstrap), documents by name, export of modules with their imports, corpus browser, OID lookup |
+| M6 — Web UI | a static site: `glint-wasm` in a Web Worker over the published data, TypeScript frontend (CodeMirror with completion, Bootstrap), documents by name, export of modules with their imports, corpus browser, OID lookup, corpus search |
 | M7 — Distribution | SARIF output, `glint explain`, `check --draft`, `corpus update`, release and daily data workflows, GitHub Action, static deployment to GitHub Pages; see [`docs/distribution.md`](docs/distribution.md) |
 
 ## Use
@@ -47,6 +47,8 @@ cargo run -p glint-asn1 -- corpus update --from corpus/out/data/v4/<build>/corpu
 cargo run -p glint-asn1 -- check draft.xml                # extract, parse, resolve imports, run the checks
 cargo run -p glint-asn1 -- check draft.txt --format json --pin PKIX1Explicit88=rfc5280   # or --pin ERS=1.3.6.1.5.5.11.0.1.1
 cargo run -p glint-asn1 -- corpus list --filter pkix      # also: corpus show <name|oid|document>, corpus oid <dotted>
+cargo run -p glint-asn1 -- corpus search WITH SYNTAX      # every use of a clause, keyword or name in the modules
+cargo run -p glint-asn1 -- corpus search ATTRIBUTE --definition rfc5912#PKIX-CommonTypes-2009   # only that definition's uses
 cargo run -p glint-asn1 -- check draft.xml --format sarif > glint.sarif    # for GitHub code scanning
 cargo run -p glint-asn1 -- check --draft draft-ietf-lamps-foo-03          # fetch from the IETF archive, then check
 cargo run -p glint-asn1 -- closure --document rfc5280 -o pkix/    # its modules and everything they import, for other ASN.1 tools

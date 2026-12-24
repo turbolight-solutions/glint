@@ -3,6 +3,7 @@ import { createChecker } from "./checker";
 import { createCorpusBrowser, createOidPage } from "./corpus";
 import { safeStorage } from "./dom";
 import { parseHash } from "./router";
+import { createSearchPage } from "./search";
 import { createWorkbench } from "./workbench";
 import "./style.css";
 
@@ -53,11 +54,13 @@ function main(): void {
     checker: element("view-checker"),
     corpus: element("view-corpus"),
     oid: element("view-oid"),
+    search: element("view-search"),
     workbench: element("view-workbench"),
   };
   const checker = createChecker(views.checker);
   const corpus = createCorpusBrowser(views.corpus);
   const oids = createOidPage(views.oid);
+  const search = createSearchPage(views.search);
   const workbench = createWorkbench(views.workbench, { checkerDocument: () => checker.activeDocument() });
 
   function route(): void {
@@ -75,6 +78,9 @@ function main(): void {
         break;
       case "oid":
         oids.show(current.oid);
+        break;
+      case "search":
+        search.show(current);
         break;
       case "workbench":
         workbench.show(current);

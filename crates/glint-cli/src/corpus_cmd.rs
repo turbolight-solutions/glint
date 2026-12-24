@@ -2,13 +2,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args as ClapArgs, Subcommand};
+use clap::{Args as ClapArgs, Subcommand, ValueEnum};
+use glint_check::{
+    FoundModule, Matches, Occurrence, SearchIndex, SearchResults, SearchRole, search,
+};
 use glint_corpus::{
     ARTIFACTS_FILE, ArtifactsData, CORPUS_FILE, Corpus, CorpusData, CorpusProvider, ModuleRecord,
     Oid, ParseStatus, Pointer, build_dir, latest_path,
 };
 use glint_diag::Versions;
 
+use crate::closure_cmd::corpus_module;
 use crate::common::{
     EXIT_ERRORS, EXIT_FAILURE, EXIT_OK, cache_dir, cached_corpus_path, load_corpus,
 };
@@ -44,6 +48,18 @@ enum Sub {
         /// Dotted object identifier
         oid: String,
     },
+    /// Find ASN.1 notation in the modules (`WITH SYNTAX`), or where a name is defined and used (`ATTRIBUTE`)
+    Search {
+        /// Keywords, names, fields (`&Type`) or symbols that stand in a row, in their exact capitalization; line
+        /// breaks and comments between them do not matter
+        #[arg(required = true, value_name = "NOTATION")]
+        query: Vec<String>,
+        /// Only the uses that lead to this module's definition of the name
+        #[arg(long, value_name = "DOC#NAME[@OID]")]
+        definition: Option<String>,
+        #[arg(long, value_enum, default_value = "human")]
+        format: OutputFormat,
+    },
     /// Download the corpus data (`corpus.json` and the example artifacts, `artifacts.json`) to the user cache
     Update {
         /// The site to download from; the data is read from `<URL>/data/v<schema>/`
@@ -53,6 +69,12 @@ enum Sub {
         #[arg(long, conflicts_with = "url")]
         from: Option<PathBuf>,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OutputFormat {
+    Human,
+    Json,
 }
 
 fn status_name(status: ParseStatus) -> &'static str {
@@ -89,6 +111,17 @@ pub fn run(args: &Args) -> ExitCode {
         Sub::List { filter } => list(&corpus, filter.as_deref(), &mut out),
         Sub::Show { key } => show(&corpus, key, &mut out),
         Sub::Oid { oid } => oid_info(&corpus, oid, &mut out),
+        Sub::Search {
+            query,
+            definition,
+            format,
+        } => search_corpus(
+            &corpus,
+            &query.join(" "),
+            definition.as_deref(),
+            *format,
+            &mut out,
+        ),
         Sub::Update { .. } => EXIT_OK,
     };
     let versions = Versions {
@@ -269,6 +302,140 @@ fn oid_info(corpus: &Corpus, text: &str, out: &mut impl Write) -> u8 {
         }
     }
     EXIT_OK
+}
+
+fn search_corpus(
+    corpus: &Corpus,
+    query: &str,
+    definition: Option<&str>,
+    format: OutputFormat,
+    out: &mut impl Write,
+) -> u8 {
+    let definition =
+        match definition.map(|label| corpus_module(corpus, label).map_err(|e| (label, e))) {
+            Some(Err((label, problem))) => {
+                eprintln!("glint: {label}: {problem}");
+                return EXIT_FAILURE;
+            }
+            Some(Ok(index)) => Some(index),
+            None => None,
+        };
+    let results = match search(&SearchIndex::build(corpus), corpus, query, definition) {
+        Ok(results) => results,
+        Err(error) => {
+            eprintln!("glint: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    match format {
+        OutputFormat::Human => print_results(&results, out),
+        OutputFormat::Json => {
+            let json = serde_json::to_string_pretty(&results).unwrap_or_default();
+            let _ = writeln!(out, "{json}");
+        }
+    }
+    if results.is_empty() {
+        eprintln!("glint: no module of the corpus has `{}`", results.query);
+        if !results.suggestions.is_empty() {
+            let spellings: Vec<String> = results
+                .suggestions
+                .iter()
+                .map(|s| format!("`{s}`"))
+                .collect();
+            eprintln!("glint: did you mean {}?", spellings.join(" or "));
+        }
+        return EXIT_ERRORS;
+    }
+    EXIT_OK
+}
+
+fn print_results(results: &SearchResults, out: &mut impl Write) {
+    if results.is_empty() {
+        return;
+    }
+    for definition in &results.definitions {
+        print_match(
+            &definition.module,
+            &definition.occurrence,
+            Some(definition.kind.label()),
+            out,
+        );
+    }
+    print_matches(&results.matches, out);
+    if results.undetermined.total > 0 {
+        let _ = writeln!(
+            out,
+            "\nmay use this or another definition (unresolved import or syntax error):"
+        );
+        print_matches(&results.undetermined, out);
+    }
+    let _ = writeln!(out, "\n{}", totals(results));
+}
+
+fn print_matches(matches: &Matches, out: &mut impl Write) {
+    for module in &matches.modules {
+        for occurrence in &module.occurrences {
+            let tag = match occurrence.role {
+                SearchRole::Import => Some("import"),
+                SearchRole::Export => Some("export"),
+                SearchRole::Other => Some("not a reference"),
+                SearchRole::Definition | SearchRole::Use => None,
+            };
+            print_match(&module.module, occurrence, tag, out);
+        }
+    }
+}
+
+/// `rfc5912#PKIX-CommonTypes-2009:24: [class] ATTRIBUTE ::= CLASS {`, with a match over several lines on one.
+fn print_match(module: &FoundModule, found: &Occurrence, tag: Option<&str>, out: &mut impl Write) {
+    let obsoleted = (!module.obsoleted_by.is_empty()).then_some("obsoleted RFC");
+    let tags: Vec<&str> = tag.into_iter().chain(obsoleted).collect();
+    let tags = if tags.is_empty() {
+        String::new()
+    } else {
+        format!("[{}] ", tags.join(", "))
+    };
+    let lines = format!("{}{}{}", found.before, found.matched, found.after);
+    let text: Vec<&str> = lines.split_whitespace().collect();
+    let _ = writeln!(
+        out,
+        "{}:{}: {tags}{}",
+        module.label,
+        found.line,
+        text.join(" ")
+    );
+}
+
+/// `2 definitions, 828 other matches in 77 modules`.
+fn totals(results: &SearchResults) -> String {
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let modules = |matches: &Matches| count(matches.modules.len(), "module", "modules");
+    let mut parts = Vec::new();
+    if !results.definitions.is_empty() {
+        parts.push(count(
+            results.definitions.len(),
+            "definition",
+            "definitions",
+        ));
+    }
+    parts.push(format!(
+        "{} in {}",
+        if results.definitions.is_empty() {
+            count(results.matches.total, "match", "matches")
+        } else {
+            count(results.matches.total, "other match", "other matches")
+        },
+        modules(&results.matches)
+    ));
+    if results.undetermined.total > 0 {
+        parts.push(format!(
+            "{} undetermined in {}",
+            results.undetermined.total,
+            modules(&results.undetermined)
+        ));
+    }
+    parts.join(", ")
 }
 
 fn update(site: &str, from: Option<&Path>) -> Result<String, String> {

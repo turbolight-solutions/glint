@@ -36,6 +36,11 @@ export function replace(parent: Node, ...children: Child[]): void {
   append(parent, children);
 }
 
+/** A line that stands in for content: what is going on, that there is nothing, or an error. */
+export function message(text: string, kind = "text-secondary"): HTMLElement {
+  return h("div", { class: `p-3 ${kind}` }, text);
+}
+
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number): (...args: A) => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return (...args: A) => {

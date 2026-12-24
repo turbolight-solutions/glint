@@ -131,6 +131,11 @@ async function answer(method: string, args: unknown[]): Promise<string> {
       return g.module(String(args[0]), String(args[1]), args[2] == null ? undefined : String(args[2]));
     case "oid":
       return g.oid(String(args[0]), Array.isArray(args[1]) ? args[1].map(String) : []);
+    case "search":
+      return g.search(JSON.stringify(args[0]));
+    case "locate":
+      await documents;
+      return g.locate(JSON.stringify(args[0]));
     case "complete":
       return g.complete(String(args[0]), args[1] == null ? undefined : String(args[1]), args[2] == null ? undefined : String(args[2]), Number(args[3]));
     case "decode":

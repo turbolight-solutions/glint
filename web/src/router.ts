@@ -1,3 +1,4 @@
+import type { ModuleRef } from "./api";
 import { type Sort, formatSort, parseSort } from "./modulesort";
 
 /**
@@ -5,13 +6,28 @@ import { type Sort, formatSort, parseSort } from "./modulesort";
  * `document` is any other corpus document, whose modules are files of their own, so it comes with the
  * `module` to open. For a draft or RFC, `module` says where the cursor goes once the document is open. `xml` opens the
  * RFCXML of a draft or RFC that the corpus has as its text, an RFC's corrected by its errata (`#rfc10082.xml`,
- * `#draft-ietf-lamps-foo-03.xml`), instead of its text (`#rfc10082`, `#draft-ietf-lamps-foo-03`).
+ * `#draft-ietf-lamps-foo-03.xml`), instead of its text (`#rfc10082`, `#draft-ietf-lamps-foo-03`). `tokens` are tokens
+ * of the module, as search results number them, to select instead of the module's start.
  */
 export type Route =
-  | { view: "checker"; draft?: string; rfc?: number; xml?: boolean; document?: string; module?: string; moduleOid?: string }
+  | { view: "checker"; draft?: string; rfc?: number; xml?: boolean; document?: string; module?: string; moduleOid?: string; tokens?: TokenRange }
   | { view: "corpus"; q: string; sort?: Sort }
   | { view: "oid"; oid?: string }
+  | SearchRoute
   | WorkbenchRoute;
+
+/** The numbers of the first and last of some tokens in a row. */
+export interface TokenRange {
+  first: number;
+  last: number;
+}
+
+/** A search of the corpus for `q`, narrowed to one definition of the name when `definition` says whose. */
+export interface SearchRoute {
+  view: "search";
+  q: string;
+  definition?: ModuleRef;
+}
 
 export type WorkbenchTab = "decode" | "artifacts" | "codegen";
 
@@ -52,6 +68,13 @@ export function parseHash(hash: string): Route {
   const first = (parts[0] ?? "").toLowerCase();
   if (first === "corpus") return { view: "corpus", q: params.get("q") ?? "", sort: parseSort(params.get("sort")) ?? undefined };
   if (first === "oid") return { view: "oid", oid: parts[1] || undefined };
+  if (first === "search") {
+    const source = params.get("in");
+    const name = params.get("module");
+    const oid = params.get("oid");
+    const definition = source && name ? { source, name, ...(oid ? { oid } : {}) } : null;
+    return { view: "search", q: params.get("q") ?? "", ...(definition ? { definition } : {}) };
+  }
   if (first === "workbench") {
     const tab = TABS.find((t) => t === params.get("tab")) ?? "decode";
     const route: WorkbenchRoute = { view: "workbench", tab };
@@ -75,22 +98,38 @@ export function parseHash(hash: string): Route {
   }
   const module = params.get("module") || undefined;
   const moduleOid = params.get("oid") || undefined;
+  const tokens = module ? parseTokens(params.get("tokens")) : null;
+  const place = { module, moduleOid, ...(tokens ? { tokens } : {}) };
   const draft = DRAFT_VIEW.exec(first);
-  if (draft?.[1]) return { view: "checker", draft: draft[1], ...(draft[2] ? { xml: true } : {}), module, moduleOid };
+  if (draft?.[1]) return { view: "checker", draft: draft[1], ...(draft[2] ? { xml: true } : {}), ...place };
   const rfc = RFC.exec(first);
-  if (rfc?.[1]) return { view: "checker", rfc: Number(rfc[1]), ...(rfc[2] ? { xml: true } : {}), module, moduleOid };
+  if (rfc?.[1]) return { view: "checker", rfc: Number(rfc[1]), ...(rfc[2] ? { xml: true } : {}), ...place };
   const document = parts[0];
-  if (document && module) return { view: "checker", document, module, moduleOid };
+  if (document && module) return { view: "checker", document, ...place, module };
   return { view: "checker" };
+}
+
+/** Reads `120-121`. */
+function parseTokens(text: string | null): TokenRange | null {
+  const match = /^(\d{1,9})-(\d{1,9})$/.exec(text ?? "");
+  return match ? { first: Number(match[1]), last: Number(match[2]) } : null;
 }
 
 /**
  * Where a corpus module opens: in the checker, with the cursor at the module's start, whatever body it comes
- * from. An RFC can define two modules with one name and different OIDs, so the OID says which one.
+ * from, or with `tokens` of the module selected. An RFC can define two modules with one name and different OIDs, so the
+ * OID says which one.
  */
-export function moduleHash(source: string, name: string, oid?: string | null): string {
+export function moduleHash(source: string, name: string, oid?: string | null, tokens?: TokenRange): string {
   const base = `#${encodeURIComponent(source)}?module=${encodeURIComponent(name)}`;
-  return oid ? `${base}&oid=${encodeURIComponent(oid)}` : base;
+  return `${base}${oid ? `&oid=${encodeURIComponent(oid)}` : ""}${tokens ? `&tokens=${tokens.first}-${tokens.last}` : ""}`;
+}
+
+export function searchHash(q: string, definition?: ModuleRef): string {
+  if (!q) return "#search";
+  const oid = definition?.oid ? `&oid=${encodeURIComponent(definition.oid)}` : "";
+  const narrowed = definition ? `&in=${encodeURIComponent(definition.source)}&module=${encodeURIComponent(definition.name)}${oid}` : "";
+  return `#search?q=${encodeURIComponent(q)}${narrowed}`;
 }
 
 export function oidHash(oid: string): string {

@@ -23,7 +23,7 @@ import { createCombobox } from "./combobox";
 import { append, debounce, h, replace } from "./dom";
 import { openExport } from "./export";
 import { OffsetMap } from "./offsets";
-import { draftHash, hashForTarget, moduleHash, oidHash, type Route, rfcHash, targetQuery, workbenchHash } from "./router";
+import { draftHash, hashForTarget, moduleHash, oidHash, type Route, rfcHash, targetQuery, type TokenRange, workbenchHash } from "./router";
 import { createTabStrip, nextActive } from "./tabs";
 
 const AUTO_CHECK_MS = 500;
@@ -101,8 +101,8 @@ interface Tab {
    */
   otherView: CheckerRoute | null;
   fetching: boolean;
-  /** Module to put the cursor at once the document and its check are on screen. */
-  pendingModule: { name: string; oid?: string } | null;
+  /** Module to put the cursor at, or tokens of it to select, once the document and its check are on screen. */
+  pendingModule: PendingModule | null;
   /** Modules whose panel in the Modules tab is expanded; they stay open across re-checks. */
   openModules: Set<string>;
   controller: AbortController | null;
@@ -112,6 +112,21 @@ interface Tab {
 }
 
 type CheckerRoute = Extract<Route, { view: "checker" }>;
+
+interface PendingModule {
+  /** The document as the corpus names it. */
+  source: string;
+  name: string;
+  oid?: string;
+  xml: boolean;
+  tokens?: TokenRange;
+}
+
+function pendingModule(route: CheckerRoute): PendingModule | null {
+  if (!route.module) return null;
+  const source = route.rfc !== undefined ? `rfc${route.rfc}` : (route.draft ?? route.document ?? "");
+  return { source, name: route.module, oid: route.moduleOid, xml: route.xml ?? false, tokens: route.tokens };
+}
 
 /** The hash of a draft or RFC route: its text or its RFCXML. */
 function viewHash(route: CheckerRoute): string {
@@ -313,7 +328,7 @@ export function createChecker(root: HTMLElement): CheckerView {
     revealPendingModule(tab);
   }
 
-  /** Puts the cursor at the start of the module a link asked for, once the check has found it. */
+  /** Puts the cursor where a link asked for, once the check has found the module: at its start, or at tokens of it. */
   function revealPendingModule(tab: Tab): void {
     const wanted = tab.pendingModule;
     if (!wanted || !tab.result || !isActive(tab)) return;
@@ -322,7 +337,22 @@ export function createChecker(root: HTMLElement): CheckerView {
     const found = (wanted.oid ? named.find((m) => m.oid === wanted.oid) : undefined) ?? named[0];
     if (!found) return;
     const index = tab.result.offsets.toIndex(found.start);
-    editor.reveal(index, index);
+    if (wanted.tokens) void revealTokens(tab, wanted, wanted.tokens, index);
+    else editor.reveal(index, index);
+  }
+
+  /** Selects tokens of a corpus module in the document, or goes to `start` when they are not found there. */
+  async function revealTokens(tab: Tab, module: PendingModule, tokens: TokenRange, start: number): Promise<void> {
+    const text = textOf(tab);
+    const mine = tab.sequence;
+    // The corpus knows nothing of a text that was edited since it was opened.
+    const opened = tab.origin?.text === text;
+    const request = { source: module.source, module: module.name, oid: module.oid, ...tokens, format: module.xml ? ("xml" as const) : ("text" as const) };
+    const span = opened ? await api.locate(request).then((r) => r.span, () => null) : null;
+    if (!isActive(tab) || mine !== tab.sequence || tab.pendingModule || textOf(tab) !== text) return;
+    const offsets = new OffsetMap(text);
+    if (span) editor.reveal(offsets.toIndex(span.start), offsets.toIndex(span.end));
+    else editor.reveal(start, start);
   }
 
   /** Brings a tab's own title, spinner and format choice up to date after it changed in the background. */
@@ -419,7 +449,7 @@ export function createChecker(root: HTMLElement): CheckerView {
   async function loadTarget(route: CheckerRoute): Promise<void> {
     const tab = claimTab();
     const { mine, signal } = startRun(tab);
-    tab.pendingModule = route.module ? { name: route.module, oid: route.moduleOid } : null;
+    tab.pendingModule = pendingModule(route);
     const label = targetOf(route);
     tab.target = label;
     tab.fetching = true;
@@ -1206,7 +1236,7 @@ export function createChecker(root: HTMLElement): CheckerView {
   function openRoute(route: CheckerRoute): void {
     const open = tabs.find((t) => t.target === targetOf(route));
     if (open) {
-      open.pendingModule = route.module ? { name: route.module, oid: route.moduleOid } : null;
+      open.pendingModule = pendingModule(route);
       activate(open);
     } else {
       void loadTarget(route);

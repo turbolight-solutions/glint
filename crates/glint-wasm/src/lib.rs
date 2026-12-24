@@ -3,11 +3,13 @@
 
 mod closure;
 mod complete;
+mod search;
 mod service;
 mod workbench;
 
 pub use closure::{ClosureModuleSpec, ClosureRequest, ClosureResponse};
 pub use complete::{Completion, Item, byte_to_utf16, complete, utf16_to_byte};
+pub use search::{LocateRequest, LocateResponse, SearchRequest};
 pub use service::{
     CheckRequest, DocumentFormat, DocumentRequest, FormatName, GLINT_VERSION, Service, ServiceError,
 };
@@ -123,6 +125,26 @@ impl Glint {
     pub fn oid(&self, dotted: &str, names: Vec<String>) -> Result<String, JsError> {
         self.service
             .oid(dotted, &names)
+            .map(|r| json(&r))
+            .map_err(|e| js_error(&e))
+    }
+
+    /// Finds ASN.1 notation in the corpus modules, and the definitions and uses of a name; `request` is
+    /// `{ query, definition?: { source, name, oid? } }`.
+    pub fn search(&self, request: &str) -> Result<String, JsError> {
+        let request: SearchRequest = parse(request)?;
+        self.service
+            .search(&request)
+            .map(|r| json(&r))
+            .map_err(|e| js_error(&e))
+    }
+
+    /// Where tokens of a corpus module are in its document's text; `request` is
+    /// `{ source, module, oid?, first, last, format? }`.
+    pub fn locate(&self, request: &str) -> Result<String, JsError> {
+        let request: LocateRequest = parse(request)?;
+        self.service
+            .locate(&request)
             .map(|r| json(&r))
             .map_err(|e| js_error(&e))
     }

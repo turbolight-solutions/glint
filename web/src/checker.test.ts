@@ -425,6 +425,97 @@ describe("module panels and module links", () => {
     expect(root.textContent).toContain("A ::= INTEGER");
   });
 
+  describe("when a link points at tokens of a module", () => {
+    const tokens = { first: 3, last: 4 };
+    const at = secondStart + SECOND.indexOf("BOOLEAN");
+    const selection = (root: HTMLElement) => {
+      const { from, to } = mainView(root).state.selection.main;
+      return [from, to];
+    };
+    /** Answers `locate` with what `locate` returns, and a check with `TWO`. */
+    const answer = (locate: () => unknown) => useBackend((method) => (method === "locate" ? locate() : TWO.response));
+
+    it("selects them", async () => {
+      const call = answer(() => ({ span: { start: at, end: at + 7 } }));
+      const root = mount();
+      createChecker(root).show({ view: "checker", rfc: 1000, xml: true, module: "Second", moduleOid: "1.2", tokens });
+      await vi.waitFor(() => expect(selection(root)).toEqual([at, at + 7]));
+      const request = call.mock.calls.find(([method]) => method === "locate")?.[1];
+      expect(request).toEqual([{ source: "rfc1000", module: "Second", oid: "1.2", first: 3, last: 4, format: "xml" }]);
+    });
+
+    it("moves to other tokens in the tab that has the document", async () => {
+      let start = at;
+      answer(() => ({ span: { start, end: start + 1 } }));
+      const root = mount();
+      const checker = createChecker(root);
+      checker.show({ view: "checker", rfc: 1000, module: "Second", tokens });
+      await vi.waitFor(() => expect(selection(root)).toEqual([at, at + 1]));
+      start = 0;
+      checker.show({ view: "checker", rfc: 1000, module: "First", tokens: { first: 0, last: 0 } });
+      await vi.waitFor(() => expect(selection(root)).toEqual([0, 1]));
+      expect(root.querySelectorAll(".doc-tab")).toHaveLength(1);
+    });
+
+    it("goes to the start of the module when they are not in the document or cannot be looked up", async () => {
+      for (const locate of [
+        () => ({ span: null }),
+        () => {
+          throw new Error("no such module");
+        },
+      ]) {
+        answer(locate);
+        const root = mount();
+        createChecker(root).show({ view: "checker", rfc: 1000, module: "Second", tokens });
+        await vi.waitFor(() => expect(selection(root)).toEqual([secondStart, secondStart]));
+        expect(root.textContent).not.toContain("no such module");
+      }
+    });
+
+    it("goes to the start of the module, without asking, once the text was edited", async () => {
+      const call = answer(() => ({ span: { start: at, end: at + 7 } }));
+      const root = mount();
+      const checker = createChecker(root);
+      withoutAutoCheck(root);
+      checker.show({ view: "checker", rfc: 1000 });
+      await vi.waitFor(() => expect(mainView(root).state.doc.length).toBeGreaterThan(0));
+      mainView(root).dispatch({ changes: { from: mainView(root).state.doc.length, insert: "-- mine" }, selection: { anchor: 1 } });
+      checker.show({ view: "checker", rfc: 1000, module: "Second", tokens });
+      await vi.waitFor(() => expect(selection(root)).toEqual([secondStart, secondStart]));
+      expect(call.mock.calls.some(([method]) => method === "locate")).toBe(false);
+    });
+
+    it("leaves the editor alone when another tab was opened while they were looked up", async () => {
+      let found: (value: unknown) => void = () => {};
+      const call = answer(() => new Promise((resolve) => (found = resolve)));
+      const root = mount();
+      const checker = createChecker(root);
+      checker.show({ view: "checker", rfc: 1000, module: "Second", tokens });
+      await vi.waitFor(() => expect(call.mock.calls.some(([method]) => method === "locate")).toBe(true));
+      checker.show({ view: "checker", rfc: 2000, module: "First" });
+      await vi.waitFor(() => expect(root.querySelectorAll(".doc-tab")).toHaveLength(2));
+      await vi.waitFor(() => expect(mainView(root).state.doc.length).toBeGreaterThan(at));
+      mainView(root).dispatch({ selection: { anchor: 2 } });
+      found({ span: { start: at, end: at + 7 } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(selection(root)).toEqual([2, 2]);
+    });
+
+    it("leaves the editor alone when the text changed while they were looked up", async () => {
+      let found: (value: unknown) => void = () => {};
+      const call = answer(() => new Promise((resolve) => (found = resolve)));
+      const root = mount();
+      const checker = createChecker(root);
+      withoutAutoCheck(root);
+      checker.show({ view: "checker", rfc: 1000, module: "Second", tokens });
+      await vi.waitFor(() => expect(call.mock.calls.some(([method]) => method === "locate")).toBe(true));
+      mainView(root).dispatch({ changes: { from: 0, insert: "-- mine\n" }, selection: { anchor: 2 } });
+      found({ span: { start: at, end: at + 7 } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(selection(root)).toEqual([2, 2]);
+    });
+  });
+
   describe("when a document has two modules of one name", () => {
     const [oldStart, newStart] = TWINS.starts as [number, number];
 
