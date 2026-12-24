@@ -43,9 +43,31 @@ fn corpus_file(dir: &Path) -> PathBuf {
 
 /// A corpus of one module, `text`, published in RFC `rfc`.
 fn corpus_of(dir: &Path, rfc: u32, text: &str) -> PathBuf {
+    corpus_with(dir, &[(rfc, text)])
+}
+
+/// A corpus of modules, each the RFC it is published in and its text.
+fn corpus_with(dir: &Path, modules: &[(u32, &str)]) -> PathBuf {
+    let data = CorpusData {
+        info: CorpusInfo {
+            build: BUILD.to_owned(),
+            notices: Vec::new(),
+        },
+        modules: modules
+            .iter()
+            .map(|&(rfc, text)| module_record(rfc, text))
+            .collect(),
+        ..CorpusData::default()
+    };
+    let path = dir.join("corpus.json");
+    std::fs::write(&path, data.to_json()).unwrap();
+    path
+}
+
+fn module_record(rfc: u32, text: &str) -> ModuleRecord {
     let header = text.split('}').next().unwrap();
     let (name, arcs) = header.split_once('{').unwrap();
-    let record = ModuleRecord {
+    ModuleRecord {
         name: name.trim().to_owned(),
         oid: Some(
             arcs.split_whitespace()
@@ -62,18 +84,7 @@ fn corpus_of(dir: &Path, rfc: u32, text: &str) -> PathBuf {
         exports: Exports::All,
         parse_status: ParseStatus::Clean,
         sha256: String::new(),
-    };
-    let data = CorpusData {
-        info: CorpusInfo {
-            build: BUILD.to_owned(),
-            notices: Vec::new(),
-        },
-        modules: vec![record],
-        ..CorpusData::default()
-    };
-    let path = dir.join("corpus.json");
-    std::fs::write(&path, data.to_json()).unwrap();
-    path
+    }
 }
 
 const TOP: &str = "Top { 1 3 6 1 4 1 99 3 } DEFINITIONS ::= BEGIN
@@ -409,7 +420,7 @@ fn an_incomplete_set_exits_one_with_one_line_and_writes_nothing() {
 }
 
 #[test]
-fn a_missing_import_is_named_with_its_identifier() {
+fn a_missing_import_is_named_with_its_identifier_and_the_option_that_allows_it() {
     let dir = scratch("gone");
     let corpus = corpus_file(&dir);
     let top = dir.join("top.asn");
@@ -430,7 +441,7 @@ fn a_missing_import_is_named_with_its_identifier() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("glint: error: Gone (not found; FROM { 1 9 9 }; imported by Top)"),
+        stderr.contains("glint: error: Gone (not found; FROM { 1 9 9 }; imported by Top); --allow-missing writes the set without what is not found"),
         "{stderr}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
@@ -453,5 +464,184 @@ fn a_directory_that_is_not_empty_is_refused() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("is not empty"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Modules of RFC 1000: `Top`, which imports RFC 2000's `Base`, and two named `Twin`.
+const TOP_1000: (u32, &str) = (1000, TOP);
+const TWIN_4: (u32, &str) = (
+    1000,
+    "Twin { 1 3 6 1 4 1 99 4 } DEFINITIONS ::= BEGIN A ::= NULL END",
+);
+const TWIN_5: (u32, &str) = (
+    1000,
+    "Twin { 1 3 6 1 4 1 99 5 } DEFINITIONS ::= BEGIN B ::= NULL END",
+);
+const BASE_2000: (u32, &str) = (
+    2000,
+    "Base { 1 3 6 1 4 1 99 1 } DEFINITIONS ::= BEGIN Name ::= INTEGER END",
+);
+
+/// Runs `glint closure` with `args` and gives the exit code, standard error, and `modules.tsv` if it was written.
+fn closure_of(corpus: &Path, out: &Path, args: &[&str]) -> (Option<i32>, String, Option<String>) {
+    let output = glint()
+        .arg("closure")
+        .arg("--corpus")
+        .arg(corpus)
+        .args(args)
+        .arg("-o")
+        .arg(out)
+        .output()
+        .unwrap();
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        std::fs::read_to_string(out.join("modules.tsv")).ok(),
+    )
+}
+
+#[test]
+fn document_starts_from_every_module_of_the_document() {
+    let dir = scratch("document");
+    let corpus = corpus_with(&dir, &[TOP_1000, TWIN_4, TWIN_5, BASE_2000]);
+    let out = dir.join("out");
+    let (code, stderr, table) = closure_of(&corpus, &out, &["--document", "RFC1000", "--rename"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        table.unwrap(),
+        "Base\tdependency\trfc2000#Base\n\
+         Top\tinput\trfc1000#Top\n\
+         Twin-rfc1000-1-3-6-1-4-1-99-4\tinput\trfc1000#Twin@1.3.6.1.4.1.99.4\n\
+         Twin-rfc1000-1-3-6-1-4-1-99-5\tinput\trfc1000#Twin@1.3.6.1.4.1.99.5\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn several_documents_and_modules_are_each_written_once() {
+    let dir = scratch("document-twice");
+    let corpus = corpus_with(&dir, &[TOP_1000, BASE_2000]);
+    let out = dir.join("out");
+    let args = [
+        "--module",
+        "rfc1000#Top",
+        "--module",
+        "rfc1000#Top",
+        "--document",
+        "rfc1000",
+        "--document",
+        "rfc2000",
+    ];
+    let (code, stderr, table) = closure_of(&corpus, &out, &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        table.unwrap(),
+        "Base\tinput\trfc2000#Base\nTop\tinput\trfc1000#Top\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_document_with_no_module_in_the_corpus_is_an_error_that_names_it() {
+    let dir = scratch("document-unknown");
+    let corpus = corpus_with(&dir, &[TOP_1000, TWIN_4, TWIN_5, BASE_2000]);
+    let out = dir.join("out");
+    let args = ["--document", "rfc2000", "--document", "rfc3000"];
+    let (code, stderr, _) = closure_of(&corpus, &out, &args);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        stderr,
+        "glint: error: rfc3000: the corpus has no module of this document\n"
+    );
+    assert!(!out.exists(), "nothing is written");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn allow_missing_writes_the_set_with_a_warning_that_asks_for_the_module() {
+    let dir = scratch("allow-missing");
+    let corpus = corpus_with(&dir, &[TOP_1000]);
+    let out = dir.join("out");
+    let args = ["--document", "rfc1000", "--allow-missing"];
+    let (code, stderr, table) = closure_of(&corpus, &out, &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(table.unwrap(), "Top\tinput\trfc1000#Top\n");
+    assert_eq!(
+        stderr,
+        "glint: warning: Base (not found; FROM { 1 3 6 1 4 1 99 1 }; imported by Top) (the set is incomplete \
+         without it)\n\
+         glint: If a missing module is published, please report its canonical URL (where its publisher hosts it) to \
+         the Glint maintainers or at https://github.com/turbolight-solutions/glint/issues/ so that it can be added.\n"
+    );
+    let combined = std::fs::read_to_string(out.join("combined.asn")).unwrap();
+    assert!(combined.starts_with("-- INCOMPLETE: "), "{combined}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn allow_missing_does_not_hide_two_modules_of_one_name() {
+    let dir = scratch("allow-missing-same-name");
+    let corpus = corpus_with(&dir, &[TOP_1000, TWIN_4, TWIN_5]);
+    let out = dir.join("out");
+    let args = ["--document", "rfc1000", "--allow-missing"];
+    let (code, stderr, table) = closure_of(&corpus, &out, &args);
+    assert_eq!((code, table), (Some(1), None));
+    assert!(
+        stderr.contains("the set needs 2 modules named Twin"),
+        "{stderr}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn several_missing_modules_each_warn_and_the_request_to_report_them_is_made_once() {
+    let dir = scratch("allow-missing-several");
+    let two = "Two { 1 3 6 1 4 1 99 6 } DEFINITIONS ::= BEGIN IMPORTS X FROM Gone Y FROM Lost; Z ::= X END";
+    let corpus = corpus_with(&dir, &[(1000, two)]);
+    let args = ["--document", "rfc1000", "--allow-missing"];
+    let (code, stderr, _) = closure_of(&corpus, &dir.join("out"), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr.matches("glint: warning: ").count(), 2, "{stderr}");
+    assert_eq!(stderr.matches("please report").count(), 1, "{stderr}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_missing_import_and_two_modules_of_one_name_name_both_options() {
+    let dir = scratch("both-hints");
+    let corpus = corpus_with(&dir, &[TOP_1000, TWIN_4, TWIN_5]);
+    let out = dir.join("out");
+    let (code, stderr, _) = closure_of(&corpus, &out, &["--document", "rfc1000"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("--rename gives"), "{stderr}");
+    assert!(stderr.contains("--allow-missing writes"), "{stderr}");
+    assert!(!out.exists(), "nothing is written");
+    let args = ["--document", "rfc1000", "--rename", "--allow-missing"];
+    let (code, stderr, _) = closure_of(&corpus, &out, &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_module_given_as_a_document_points_to_the_module_option() {
+    let dir = scratch("document-module");
+    let corpus = corpus_with(&dir, &[TOP_1000]);
+    let args = ["--document", "rfc1000#Top"];
+    let (code, stderr, _) = closure_of(&corpus, &dir.join("out"), &args);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        stderr,
+        "glint: error: rfc1000#Top: not a document; --module takes one module of a document\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_empty_document_is_refused() {
+    let dir = scratch("document-empty");
+    let corpus = corpus_with(&dir, &[TOP_1000]);
+    let (code, stderr, _) = closure_of(&corpus, &dir.join("out"), &["--document", ""]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("--document"), "{stderr}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

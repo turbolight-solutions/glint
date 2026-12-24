@@ -70,6 +70,12 @@ fn remedy(warning: &Warning) -> Option<&'static str> {
     })
 }
 
+/// Asks the user to report a published module that the corpus lacks, in two lines that read as one sentence.
+pub const REPORT_MISSING: [&str; 2] = [
+    "If a missing module is published, please report its canonical URL (where its publisher hosts it) to the Glint",
+    "maintainers or at https://github.com/turbolight-solutions/glint/issues/ so that it can be added.",
+];
+
 fn header(closure: &Closure, build: &str) -> String {
     let mut out = Comments::default();
     let missing: Vec<&Warning> = closure
@@ -87,8 +93,9 @@ fn header(closure: &Closure, build: &str) -> String {
         for import in missing {
             out.item(&import.to_string());
         }
-        out.line("If a missing module is published, please report its canonical URL (where its publisher hosts it) to the Glint");
-        out.line("maintainers or at https://github.com/turbolight-solutions/glint/issues/ so that it can be added.");
+        for line in REPORT_MISSING {
+            out.line(line);
+        }
         out.line("");
     }
     let labels: Vec<&str> = closure

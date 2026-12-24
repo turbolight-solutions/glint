@@ -14,7 +14,7 @@ pub use closure::{
     ClosureOptions, FIRST_AUTO_ARC, MissingImport, ModuleRename, OidKey, Problem, Rename, Role,
     Warning, closure, written_sites,
 };
-pub use closure_text::combined_file;
+pub use closure_text::{REPORT_MISSING, combined_file};
 pub use config::{Config, ConfigError, ExamplesConfig, SeveritySetting};
 pub use decode::{
     CorpusOracle, find_corpus_module, lower_corpus_root, lower_corpus_type, lower_user_type,
