@@ -8,7 +8,7 @@ use std::rc::Rc;
 use glint_corpus::{CorpusProvider, Oid};
 use glint_decode::{Hint, OidName, Oracle};
 use glint_ir::{IrSet, ObjectSetId, Value};
-use glint_sema::{Analysis, DraftSource, Options, analyze};
+use glint_sema::{Analysis, DraftSource, Options, ParsedCorpus, analyze};
 use glint_syntax::{ParseOptions, parse_source_with};
 
 fn options(home_document: Option<String>) -> Options {
@@ -23,10 +23,11 @@ fn options(home_document: Option<String>) -> Options {
 }
 
 /// Analyzes the corpus module `index` as `check` resolves it (its imports against the corpus) and hands the analysis
-/// and the module's name to `f`.
+/// and the module's name to `f`. Give calls for several modules the same `parsed`: their imports overlap.
 pub(crate) fn with_corpus_module<T>(
     corpus: &dyn CorpusProvider,
     index: usize,
+    parsed: &ParsedCorpus,
     f: impl FnOnce(&Analysis<'_>, &str) -> Option<T>,
 ) -> Option<T> {
     let record = corpus.modules().get(index)?;
@@ -34,7 +35,10 @@ pub(crate) fn with_corpus_module<T>(
         parse: parse_source_with(&record.text, ParseOptions::corpus()),
         text: record.text.clone(),
     };
-    let options = options(Some(record.source.document.clone()));
+    let options = Options {
+        parsed: parsed.clone(),
+        ..options(Some(record.source.document.clone()))
+    };
     let analysis = analyze(vec![source], corpus, &options);
     f(&analysis, &record.name)
 }
@@ -60,7 +64,7 @@ pub fn lower_corpus_type(
         .get(index)
         .map(|m| m.name.clone())
         .ok_or("no such corpus module")?;
-    with_corpus_module(corpus, index, |analysis, name| {
+    with_corpus_module(corpus, index, &ParsedCorpus::default(), |analysis, name| {
         let module = draft_module(analysis, name)?;
         glint_sema::ir::lower(&analysis.graph, module, ty)
     })
@@ -126,6 +130,7 @@ type LoweredSet = (Rc<IrSet>, ObjectSetId);
 /// hinted object set lowered once.
 pub struct CorpusOracle<'c> {
     corpus: &'c dyn CorpusProvider,
+    parsed: ParsedCorpus,
     sets: RefCell<HashMap<SetKey, Option<LoweredSet>>>,
 }
 
@@ -133,6 +138,7 @@ impl<'c> CorpusOracle<'c> {
     pub fn new(corpus: &'c dyn CorpusProvider) -> Self {
         Self {
             corpus,
+            parsed: ParsedCorpus::default(),
             sets: RefCell::new(HashMap::new()),
         }
     }
@@ -144,7 +150,7 @@ impl<'c> CorpusOracle<'c> {
         }
         let lowered = find_corpus_module(self.corpus, document, module)
             .and_then(|index| {
-                with_corpus_module(self.corpus, index, |analysis, name| {
+                with_corpus_module(self.corpus, index, &self.parsed, |analysis, name| {
                     let id = draft_module(analysis, name)?;
                     glint_sema::ir::lower_object_set(&analysis.graph, id, set)
                 })

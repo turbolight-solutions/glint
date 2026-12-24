@@ -444,6 +444,24 @@ describe("module panels and module links", () => {
       expect(request).toEqual([{ source: "rfc1000", module: "Second", oid: "1.2", first: 3, last: 4, format: "xml" }]);
     });
 
+    it("asks for them along with the document", async () => {
+      const call = useBackend((method) => (method === "locate" ? { span: { start: at, end: at + 7 } } : new Promise(() => {})));
+      createChecker(mount()).show({ view: "checker", rfc: 1000, module: "Second", tokens });
+      await vi.waitFor(() => expect(call.mock.calls.map(([method]) => method).filter((m) => m !== "documents")).toEqual(["checkDocument", "locate"]));
+    });
+
+    it("selects them in a module of another body before it is checked", async () => {
+      const call = useBackend((method) => {
+        if (method === "locate") return { span: { start: at, end: at + 7 } };
+        return method === "module" ? { text: TWO.response.document.content } : new Promise(() => {});
+      });
+      const root = mount();
+      createChecker(root).show({ view: "checker", document: "X.501", module: "Second", tokens });
+      await vi.waitFor(() => expect(selection(root)).toEqual([at, at + 7]));
+      await vi.waitFor(() => expect(call.mock.calls.some(([method]) => method === "check")).toBe(true));
+      expect(selection(root)).toEqual([at, at + 7]);
+    });
+
     it("moves to other tokens in the tab that has the document", async () => {
       let start = at;
       answer(() => ({ span: { start, end: start + 1 } }));

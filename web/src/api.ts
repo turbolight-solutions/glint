@@ -192,7 +192,6 @@ export interface ModuleDetail extends ModuleListItem {
   source_kind: { kind: string; [key: string]: unknown };
   sha256: string;
   text: string;
-  imports: ImportInfo[];
 }
 
 export interface OidAssignment {
@@ -582,6 +581,12 @@ export interface QueryCompletions {
   completions: string[];
 }
 
+/** A place in a document's text, in bytes. */
+export interface ByteSpan {
+  start: number;
+  end: number;
+}
+
 /** Tokens of a corpus module, by their numbers in it, to find in the document. */
 export interface LocateRequest {
   source: string;
@@ -758,7 +763,7 @@ export const api = {
   completeQuery: (query: string, signal?: AbortSignal) => call<QueryCompletions>("completeQuery", [query], signal),
   /** Where tokens of a corpus module are in its document, in bytes; `null` when the document's text differs. */
   locate: (request: LocateRequest, signal?: AbortSignal) =>
-    call<{ span: { start: number; end: number } | null }>("locate", [request], signal),
+    call<{ span: ByteSpan | null }>("locate", [request], signal),
   complete: (text: string, name: string | null, format: FormatName | null, position: number, signal?: AbortSignal) =>
     call<CompletionResponse>("complete", [text, name, format, position], signal),
   /** Decodes `bytes`: PEM or base64 text (UTF-8), or DER. */

@@ -5,8 +5,8 @@ use glint_corpus::CorpusProvider;
 use glint_diag::{Diagnostic, FileId, Files, ImportedErrata, Label, LineIndex, Severity};
 use glint_extract::{Block, BlockKind, Extraction, Format, extract};
 use glint_sema::{
-    DraftSource, Finding, FragmentSource, Loc, Matched, ModuleId, Options, Origin, SnippetOptions,
-    SourceId, analyze_with_context, is_ignored, reverse_check,
+    DraftSource, Finding, FragmentSource, Loc, Matched, ModuleId, Options, Origin, ParsedCorpus,
+    SnippetOptions, SourceId, analyze_with_context, is_ignored, reverse_check,
 };
 use glint_syntax::{ParseOptions, parse_source_with};
 
@@ -367,7 +367,11 @@ pub fn check_extraction(
     }
     let dependencies = dependencies(&analysis);
     for &record in &dependencies {
-        diagnostics.extend(dependency_diagnostics(&mut mapper, record));
+        diagnostics.extend(dependency_diagnostics(
+            &mut mapper,
+            record,
+            &sema_options.parsed,
+        ));
     }
     let imported_errata = dependencies
         .iter()
@@ -628,7 +632,11 @@ fn curation(
 /// Of a published document's module (an RFC, ITU-T, ETSI), only the errors are reported: its warnings and notes are about
 /// text no one can change any more, and would show on every document that imports it (RFC 5912's unused imports on
 /// nearly every PKIX module). An Internet-Draft can still be revised, so all the findings of its modules are reported.
-fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnostic> {
+fn dependency_diagnostics(
+    mapper: &mut Mapper<'_>,
+    record: usize,
+    parsed: &ParsedCorpus,
+) -> Vec<Diagnostic> {
     let corpus = mapper.corpus;
     let Some(module) = corpus.modules().get(record) else {
         return Vec::new();
@@ -637,7 +645,7 @@ fn dependency_diagnostics(mapper: &mut Mapper<'_>, record: usize) -> Vec<Diagnos
     let note = format!("in `{label}`, a module this document imports");
     let draft = module.source.is_draft();
     let reported = |severity: Severity| draft || severity == Severity::Error;
-    crate::decode::with_corpus_module(corpus, record, |analysis, _| {
+    crate::decode::with_corpus_module(corpus, record, parsed, |analysis, _| {
         let graph = &analysis.graph;
         let mut out = Vec::new();
         // Locations in the module itself (source 0) are in the corpus text of `record`.
