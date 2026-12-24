@@ -139,6 +139,8 @@ async function answer(method: string, args: unknown[]): Promise<string> {
       return Glint.backends();
     case "codegen":
       return g.codegen(JSON.stringify(args[0]));
+    case "closure":
+      return g.closure(JSON.stringify(args[0]));
     case "artifacts":
       await loadArtifacts(g);
       return g.artifacts(JSON.stringify(args[0]));

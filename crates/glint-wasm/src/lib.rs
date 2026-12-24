@@ -1,10 +1,12 @@
 //! Glint for the browser. The page loads the code (this module) and the data (`corpus.json`, `documents.bin`)
 //! separately, and every answer is JSON in the shapes of the page's `api.ts`. Nothing here does I/O.
 
+mod closure;
 mod complete;
 mod service;
 mod workbench;
 
+pub use closure::{ClosureModuleSpec, ClosureRequest, ClosureResponse};
 pub use complete::{Completion, Item, byte_to_utf16, complete, utf16_to_byte};
 pub use service::{
     CheckRequest, DocumentFormat, DocumentRequest, FormatName, GLINT_VERSION, Service, ServiceError,
@@ -179,6 +181,16 @@ impl Glint {
         let request: CodegenRequest = parse(request)?;
         self.service
             .codegen(&request)
+            .map(|r| json(&r))
+            .map_err(|e| js_error(&e))
+    }
+
+    /// The modules of a document and everything they import, as one file for other tools; `request` is
+    /// `{ source | document, module?, rename?, renumber?, builtin_strings? }`.
+    pub fn closure(&self, request: &str) -> Result<String, JsError> {
+        let request: ClosureRequest = parse(request)?;
+        self.service
+            .closure(&request)
             .map(|r| json(&r))
             .map_err(|e| js_error(&e))
     }

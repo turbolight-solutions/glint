@@ -256,7 +256,7 @@ export interface CompletionResponse {
 
 export type InputFormat = "auto" | "pem" | "base64" | "der";
 
-/** A document whose modules a decode can take its type from: the one open in the checker. */
+/** A document whose modules a decode can take its type from, or an export writes: the one open in the checker. */
 export interface UserDocument {
   content: string;
   name?: string;
@@ -372,6 +372,92 @@ export interface CodegenResponse {
   findings: CodegenFinding[];
 }
 
+/**
+ * What to export with everything it imports: a corpus document by its id (`rfc5280`), or the text in the checker; and
+ * optionally one of its modules. Give the module's OID whenever it has one: among several of a name, none means the
+ * module without an OID.
+ */
+export type ClosureTarget = ({ source: string; document?: never } | { document: UserDocument; source?: never }) & {
+  module?: Omit<ModuleRef, "source">;
+};
+
+/** The rewrites that let more tools read the file. */
+export interface ClosureRewrites {
+  /** Give modules of one name names of their own, and rename imports to the module their OID finds. */
+  rename: boolean;
+  /** Give OID arcs without a number (`TBD`) one. */
+  renumber: boolean;
+  /** Comment out 1988 definitions of string types that current ASN.1 has built in. */
+  builtin_strings: boolean;
+}
+
+/** What an OID arc identifies. */
+export interface OidKey {
+  kind: "module" | "value";
+  name: string;
+}
+
+/** Modules, each with what it has written for an arc. */
+export type ArcSites = [module: string, written: string][];
+
+/** An import that no module answers. */
+export interface MissingImport {
+  name: string;
+  /** The OID of the import, as written. */
+  identifier: string | null;
+  importers: string[];
+}
+
+export interface ModuleRename {
+  source: string;
+  from: string;
+  to: string;
+}
+
+export interface ImportRename {
+  importer: string;
+  from: string;
+  to: string;
+}
+
+export interface BuiltinDefinition {
+  module: string;
+  name: string;
+}
+
+/** What was left in the file that a compiler may reject; with a `missing` one, the file is incomplete. */
+export type ClosureWarning =
+  | ({ kind: "missing" } & MissingImport)
+  | ({ kind: "import_name" } & ImportRename)
+  | { kind: "placeholder"; key: OidKey; sites: ArcSites }
+  | { kind: "published_placeholder"; key: OidKey; document: string; sites: ArcSites }
+  | ({ kind: "builtin_string" } & BuiltinDefinition);
+
+/** Why there is no file; `missing` is never one, since an export may be incomplete. */
+export type ClosureProblem =
+  | { kind: "no_module"; input: string }
+  | { kind: "same_name"; name: string; sources: string[] }
+  | { kind: "arc_conflict"; key: OidKey; numbers: [arc: string, sources: string[]][] };
+
+export interface ClosureFile {
+  result: "file";
+  /** The file, with the header that tells what is in it. */
+  text: string;
+  /** Dependencies first, as in the file. */
+  modules: { name: string; role: "input" | "dependency"; source: string }[];
+  module_renames: ModuleRename[];
+  renames: ImportRename[];
+  /** The numbers given to arcs; text, since an arc can be larger than a JavaScript number holds. */
+  arcs: { key: OidKey; arc: string; origin: { kind: "copied"; from: string } | { kind: "auto_assigned" }; sites: ArcSites }[];
+  builtin_definitions: BuiltinDefinition[];
+  builtin_imports: { importer: string; name: string; from: string }[];
+  /** Import cycles, as module names. */
+  cycles: string[][];
+  warnings: ClosureWarning[];
+}
+
+export type ClosureResponse = ClosureFile | { result: "problems"; problems: ClosureProblem[] };
+
 export type Confidence = "label" | "decoded" | "unknown";
 
 export interface ArtifactQuery {
@@ -456,7 +542,8 @@ export type Method =
   | "artifacts"
   | "artifact"
   | "backends"
-  | "codegen";
+  | "codegen"
+  | "closure";
 
 /** Where requests go: the Glint worker on the page, or a stand-in in tests. */
 export interface Backend {
@@ -591,4 +678,7 @@ export const api = {
   backends: () => call<{ backends: BackendMeta[] }>("backends", []),
   /** The code a backend generates for a root type and everything it reaches. */
   codegen: (request: CodegenRequest, signal?: AbortSignal) => call<CodegenResponse>("codegen", [request], signal),
+  /** The modules of a document and everything they import, as one file for other tools. */
+  closure: (target: ClosureTarget, rewrites: ClosureRewrites, signal?: AbortSignal) =>
+    call<ClosureResponse>("closure", [{ ...target, ...rewrites }], signal),
 };

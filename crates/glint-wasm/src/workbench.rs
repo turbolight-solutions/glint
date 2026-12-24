@@ -39,7 +39,7 @@ pub struct ModuleSpec {
     pub oid: Option<String>,
 }
 
-/// A document whose ASN.1 modules a decode can take its type from: the one open in the checker.
+/// A document whose ASN.1 modules a decode can take its type from, or an export writes: the one open in the checker.
 #[derive(Debug, Clone, Deserialize)]
 pub struct UserDocument {
     pub content: String,
@@ -52,7 +52,7 @@ pub struct UserDocument {
 
 impl UserDocument {
     /// The texts of the document's modules, extracted as `check` extracts them.
-    fn module_texts(&self) -> Vec<String> {
+    pub(crate) fn module_texts(&self) -> Vec<String> {
         let name = self.name.as_deref().unwrap_or("document");
         let format = self.format.map_or_else(
             || detect_format(Some(Path::new(name)), &self.content),
