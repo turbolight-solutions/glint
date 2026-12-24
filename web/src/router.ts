@@ -121,6 +121,11 @@ export function hashForTarget(input: string): string | null {
   return draft?.[1] && DRAFT.test(draft[1]) ? draftHash(draft[1], draft[2] === ".xml") : null;
 }
 
+/** What to look for among document ids when an author has typed `input`: `rfc52` for `RFC 52`, `rfc-52` or `52`. */
+export function targetQuery(input: string): string {
+  return input.trim().replace(/^(?:rfc[\s-]*)?(\d+)$/i, "rfc$1");
+}
+
 /** The hash of a workbench route; the Decode tab, the default, is not written. */
 export function workbenchHash(route: Omit<WorkbenchRoute, "view">): string {
   let path = "#workbench";

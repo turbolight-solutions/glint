@@ -3,7 +3,7 @@ import { h, replace } from "./dom";
 export interface Combobox {
   element: HTMLElement;
   input: HTMLInputElement;
-  /** Replaces the options, closing the list if it was open. */
+  /** Replaces the options, also in the list if it is open. */
   setOptions(values: readonly string[]): void;
   /** What the list says when there are no options at all, such as why. */
   setEmptyText(text: string): void;
@@ -17,8 +17,12 @@ export interface ComboboxOptions {
   toggleLabel: string;
   /** What the list says when there are no options at all. */
   emptyText: string;
-  /** What the list says when no option holds what was typed. */
-  noMatchText: string;
+  /** What the list says when no option holds what was typed; without it, the list closes. */
+  noMatchText?: string;
+  /** What to look for in the options, given what was typed; that itself by default. */
+  toQuery?(typed: string): string;
+  /** Called when an option is chosen with Enter or a click, after `change`; not for Tab, which only fills it in. */
+  onChoose?(): void;
 }
 
 /** The values that hold `query`, ignoring case: those starting with it first, each group in its given order. */
@@ -45,6 +49,8 @@ export function createCombobox(options: ComboboxOptions): Combobox {
   let values: readonly string[] = [];
   let shown: string[] = [];
   let active = -1;
+  /** What the list was last opened on. */
+  let query = "";
   let emptyText = options.emptyText;
 
   const listId = `${options.id}-list`;
@@ -84,9 +90,14 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     } else input.removeAttribute("aria-activedescendant");
   }
 
-  /** Opens the list on the options holding `query`, marking the input's value if it is one; with none, says why. */
-  function open(query: string): void {
-    shown = matching(values, query);
+  /** Opens the list on the options holding `text`, marking the input's value if it is one; with none, says why. */
+  function open(text: string): void {
+    query = text;
+    shown = matching(values, options.toQuery?.(text) ?? text);
+    if (shown.length === 0 && values.length > 0 && options.noMatchText === undefined) {
+      close();
+      return;
+    }
     active = -1;
     replace(
       list,
@@ -98,7 +109,10 @@ export function createCombobox(options: ComboboxOptions): Combobox {
             id: `${listId}-${i}`,
             role: "option",
             "aria-selected": String(value === input.value),
-            onclick: () => choose(value),
+            onclick: () => {
+              choose(value);
+              options.onChoose?.();
+            },
           },
           value,
         ),
@@ -173,7 +187,12 @@ export function createCombobox(options: ComboboxOptions): Combobox {
       // Tab takes the option and still moves the focus on.
       if (event.key === "Enter") event.preventDefault();
       const value = shown[active];
-      if (value !== undefined) choose(value);
+      if (value === undefined) return;
+      choose(value);
+      if (event.key === "Enter") options.onChoose?.();
+    } else if (event.key === "Enter") {
+      // Nothing is marked: the text stands as typed, and Enter submits the form the input is in.
+      close();
     } else if (event.key === "Escape" && isOpen()) {
       event.preventDefault();
       uncomplete();
@@ -186,10 +205,11 @@ export function createCombobox(options: ComboboxOptions): Combobox {
     input,
     setOptions(next) {
       values = [...next];
-      close();
+      if (isOpen()) open(query);
     },
     setEmptyText(text) {
       emptyText = text;
+      if (isOpen()) open(query);
     },
   };
 }

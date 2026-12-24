@@ -12,7 +12,7 @@ use glint_corpus::{
     AppliedErratum, ArtifactsData, Corpus, CorpusData, CorpusProvider, DataError, DocumentBlock,
     DocumentRecord, Documents, ErrataFailure, LabelEvidence, LabelProblem, ModuleRecord, Oid,
     OidAssignment, ParseStatus, SCHEMA, SyntaxEra, document_title, draft_name, preferred,
-    unique_label,
+    rfc_number, unique_label,
 };
 use glint_diag::{Diagnostic, FileId, ImportedErrata};
 use glint_extract::{
@@ -84,6 +84,11 @@ pub struct CorpusResponse {
     by_status: BTreeMap<&'static str, usize>,
     oid_assignments: usize,
     oid_nodes: usize,
+}
+
+#[derive(Serialize)]
+pub struct DocumentList<'a> {
+    documents: Vec<&'a str>,
 }
 
 impl Service {
@@ -393,6 +398,19 @@ impl Service {
     }
 
     // ---- corpus ----
+
+    /// The ids of the documents `check_document` opens by name: drafts by name, then RFCs by number.
+    pub fn documents(&self) -> DocumentList<'_> {
+        let mut documents: Vec<&str> = self
+            .corpus
+            .documents()
+            .iter()
+            .filter(|d| d.text_format.is_some())
+            .map(|d| d.id.as_str())
+            .collect();
+        documents.sort_by_key(|id| (rfc_number(id), *id));
+        DocumentList { documents }
+    }
 
     pub fn modules(&self, query: &str, offset: usize, limit: Option<usize>) -> ModulePage {
         let query = query.trim().to_ascii_lowercase();

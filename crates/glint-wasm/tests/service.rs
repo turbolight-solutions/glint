@@ -648,6 +648,32 @@ fn a_check_lists_the_errata_of_the_modules_it_imports_apart_from_the_findings() 
 }
 
 #[test]
+fn the_documents_with_a_text_are_listed_drafts_first_then_rfcs_by_number() {
+    let mut data = data();
+    let draft = data.documents[0].clone();
+    for (id, text_format) in [
+        ("rfc10082", Some("text")),
+        ("X.509", None),
+        ("rfc5280", Some("text")),
+        ("draft-ietf-a-first-00", Some("xml")),
+    ] {
+        data.documents.push(DocumentRecord {
+            id: id.to_owned(),
+            text_format: text_format.map(str::to_owned),
+            ..draft.clone()
+        });
+    }
+    let mut service = Service::default();
+    service.load_corpus(&data.to_json()).unwrap();
+    assert_eq!(
+        json(&service.documents()),
+        serde_json::json!({
+            "documents": ["draft-ietf-a-first-00", "draft-ietf-x-mine-02", "rfc5280", "rfc10082"]
+        })
+    );
+}
+
+#[test]
 fn corpus_queries_answer_like_the_old_api() {
     let service = service();
     let page = json(&service.modules("bas", 0, None));

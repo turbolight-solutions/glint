@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
-import { createCombobox, matching } from "./combobox";
+import { describe, expect, it, vi } from "vitest";
+import { type ComboboxOptions, createCombobox, matching } from "./combobox";
 
 describe("matching", () => {
   const values = ["Certificate", "TBSCertificate", "CertificateList", "Name"];
@@ -18,7 +18,7 @@ describe("matching", () => {
   });
 });
 
-function setup(values = ["Certificate", "TBSCertificate", "Name"]) {
+function setup(values = ["Certificate", "TBSCertificate", "Name"], extra: Partial<ComboboxOptions> = {}) {
   const combo = createCombobox({
     id: "t",
     placeholder: "Type",
@@ -26,6 +26,7 @@ function setup(values = ["Certificate", "TBSCertificate", "Name"]) {
     toggleLabel: "Show types",
     emptyText: "No module",
     noMatchText: "No match",
+    ...extra,
   });
   document.body.replaceChildren(combo.element);
   combo.setOptions(values);
@@ -133,6 +134,42 @@ describe("createCombobox", () => {
     toggle.click();
     toggle.click();
     expect(menu.textContent).toBe("Loading");
+  });
+
+  it("tells of a choice made with Enter or a click, but not with Tab", () => {
+    const onChoose = vi.fn();
+    const { combo, menu, toggle, key } = setup(undefined, { onChoose });
+    type(combo, "tbs");
+    key("Tab");
+    expect(combo.input.value).toBe("TBSCertificate");
+    expect(onChoose).not.toHaveBeenCalled();
+    type(combo, "cert");
+    key("Enter");
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    toggle.click();
+    menu.querySelectorAll<HTMLElement>("[role=option]")[2]?.click();
+    expect(onChoose).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves Enter to the form when nothing matches, and shows no list without a text for that", () => {
+    const onChoose = vi.fn();
+    const { combo, menu } = setup(undefined, { onChoose, noMatchText: undefined });
+    type(combo, "Extension");
+    expect(menu.classList.contains("show")).toBe(false);
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    combo.input.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(combo.input.value).toBe("Extension");
+  });
+
+  it("fills an open list when the options arrive", () => {
+    const { combo, menu, items } = setup([]);
+    type(combo, "cert");
+    expect(menu.textContent).toBe("No module");
+    combo.setOptions(["Name", "Certificate"]);
+    expect(menu.classList.contains("show")).toBe(true);
+    expect(items()).toEqual(["Certificate"]);
   });
 
   it("says when nothing matches what was typed", () => {

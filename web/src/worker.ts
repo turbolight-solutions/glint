@@ -123,6 +123,8 @@ async function answer(method: string, args: unknown[]): Promise<string> {
       return g.checkDocument(JSON.stringify(args[0]));
     case "corpus":
       return g.corpus();
+    case "documents":
+      return g.documents();
     case "modules":
       return g.modules(String(args[0]), Number(args[1]), Number(args[2]));
     case "module":

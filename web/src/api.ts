@@ -241,6 +241,10 @@ export interface CorpusResponse {
   oid_nodes: number;
 }
 
+export interface DocumentList {
+  documents: string[];
+}
+
 export interface CompletionItem {
   label: string;
   type: string;
@@ -533,6 +537,7 @@ export type Method =
   | "check"
   | "checkDocument"
   | "corpus"
+  | "documents"
   | "modules"
   | "module"
   | "oid"
@@ -663,6 +668,8 @@ export const api = {
     return call<CheckResponse>("checkDocument", [{ ...target, options }], signal);
   },
   corpus: () => call<CorpusResponse>("corpus", []),
+  /** The ids of the drafts and RFCs that `checkDocument` opens by name. */
+  documents: () => call<DocumentList>("documents", []),
   modules: (q: string, offset: number, limit: number, signal?: AbortSignal) => call<ModulePage>("modules", [q, offset, limit], signal),
   module: (source: string, name: string, oid?: string) => call<ModuleDetail>("module", [source, name, oid ?? null]),
   /** `names` are the names written for the arcs, with an empty string for a bare number. */
