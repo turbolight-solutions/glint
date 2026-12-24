@@ -236,6 +236,38 @@ describe("createCombobox with suggestions", () => {
     expect(onChoose).not.toHaveBeenCalled();
   });
 
+  it("lists a choice by its label and detail, and puts its value in the input", async () => {
+    const { combo, items, type, key, onChoose } = suggesting({
+      "id-ce-k": { values: [{ value: "2.5.29.15", label: "id-ce-keyUsage", detail: "2.5.29.15" }], complete: false },
+    });
+    type("id-ce-k");
+    await vi.waitFor(() => expect(items()).toEqual(["id-ce-keyUsage 2.5.29.15"]));
+    expect(combo.input.value).toBe("id-ce-k");
+    key("Enter");
+    expect(combo.input.value).toBe("2.5.29.15");
+    expect(onChoose).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the value of a choice with Tab, without choosing it", async () => {
+    const { combo, type, key, active, onChoose } = suggesting({ "id-ce-k": { values: [{ value: "2.5.29.15", label: "id-ce-keyUsage", detail: "2.5.29.15" }], complete: false } });
+    type("id-ce-k");
+    await vi.waitFor(() => expect(active()).toBeDefined());
+    key("Tab");
+    expect(combo.input.value).toBe("2.5.29.15");
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it("drops an answer when the page has put other text in the input", async () => {
+    let late: (answer: Suggestions) => void = () => {};
+    const { combo, menu, type } = suggesting({ WI: new Promise((resolve) => (late = resolve)) });
+    type("WI");
+    combo.input.value = "ANY";
+    late(WITH);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(combo.input.value).toBe("ANY");
+    expect(menu.classList.contains("show")).toBe(false);
+  });
+
   it("drops an answer about text that has changed, and takes nothing from the list meanwhile", async () => {
     let late: (answer: Suggestions) => void = () => {};
     const { items, type, key, active, suggest, onChoose } = suggesting({

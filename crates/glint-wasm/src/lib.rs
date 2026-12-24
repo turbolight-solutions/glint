@@ -3,6 +3,7 @@
 
 mod closure;
 mod complete;
+mod oid_complete;
 mod search;
 mod service;
 mod workbench;
@@ -127,6 +128,13 @@ impl Glint {
             .oid(dotted, &names)
             .map(|r| json(&r))
             .map_err(|e| js_error(&e))
+    }
+
+    /// How an OID that is being typed can go on, or the OIDs whose name starts with `text`:
+    /// `{ completions: [{ text, label, detail }] }`.
+    #[wasm_bindgen(js_name = completeOid)]
+    pub fn complete_oid(&self, text: &str) -> String {
+        json(&self.service.complete_oid(text))
     }
 
     /// Finds ASN.1 notation in the corpus modules, and the definitions and uses of a name; `request` is

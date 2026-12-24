@@ -213,6 +213,9 @@ main { flex: 1 1 auto; min-height: 0; }
 }
 .combobox-menu { top: 100%; left: 0; right: 0; max-height: 20rem; overflow-y: auto; }
 .combobox-menu .dropdown-item { cursor: pointer; }
+.combobox-menu .dropdown-item:has(.combobox-detail) { white-space: normal; overflow-wrap: anywhere; }
+.combobox-detail { margin-left: 0.5rem; font-size: 0.85em; opacity: 0.75; }
+.dropdown-item.active .combobox-detail { opacity: 1; }
 
 /* Fixed at the top, so it only grows downwards: were it centred, the text that hovering over (?) shows would move the
    (?) away from the pointer. */
