@@ -91,10 +91,11 @@ pub fn parse_prefix(
     options: ParseOptions,
 ) -> PrefixParse {
     let slice = text.get(start..limit).unwrap_or_default();
-    let mut padded = String::with_capacity(limit);
-    padded.extend(std::iter::repeat_n(' ', start));
+    // Spaces in place of the text before the construct keep its offsets.
+    let mut padded = " ".repeat(start);
     padded.push_str(slice);
-    let mut parser = Parser::new(&padded, options);
+    let (tokens, errors) = lex_after(start, slice);
+    let mut parser = Parser::with_tokens(&padded, tokens, errors, options);
     parser
         .builder
         .start_node(Asn1Language::kind_to_raw(SyntaxKind::SourceFile));
@@ -115,6 +116,32 @@ pub fn parse_prefix(
     let parse = parser.finish();
     let ok = ok && parse.errors().iter().all(|e| e.severity != Severity::Error);
     PrefixParse { parse, end, ok }
+}
+
+/// What [`lex`] gives for `start` spaces followed by `text`, without reading the spaces: a document has thousands of
+/// constructs for [`parse_prefix`].
+fn lex_after(start: usize, text: &str) -> (Vec<Token>, Vec<SyntaxError>) {
+    let (mut tokens, mut errors) = lex(text);
+    let Ok(offset) = TextSize::try_from(start) else {
+        return (tokens, errors);
+    };
+    let shift = |range: &mut TextRange| *range = range.checked_add(offset).unwrap_or(*range);
+    tokens.iter_mut().for_each(|token| shift(&mut token.range));
+    errors.iter_mut().for_each(|error| shift(&mut error.range));
+    match tokens.first_mut() {
+        Some(first) if first.kind == SyntaxKind::Whitespace => {
+            first.range = TextRange::up_to(first.range.end());
+        }
+        _ if start > 0 => tokens.insert(
+            0,
+            Token {
+                kind: SyntaxKind::Whitespace,
+                range: TextRange::up_to(offset),
+            },
+        ),
+        _ => {}
+    }
+    (tokens, errors)
 }
 
 fn run(text: &str, options: ParseOptions, entry: impl FnOnce(&mut Parser<'_>)) -> Parse {
@@ -145,6 +172,16 @@ pub(crate) struct Parser<'t> {
 impl<'t> Parser<'t> {
     fn new(text: &'t str, options: ParseOptions) -> Self {
         let (tokens, errors) = lex(text);
+        Self::with_tokens(text, tokens, errors, options)
+    }
+
+    /// `tokens` and `errors` are what [`lex`] gives for `text`.
+    fn with_tokens(
+        text: &'t str,
+        tokens: Vec<Token>,
+        errors: Vec<SyntaxError>,
+        options: ParseOptions,
+    ) -> Self {
         let mut sig = Vec::new();
         let mut line_starts = Vec::new();
         let mut newline_seen = true;
@@ -153,7 +190,7 @@ impl<'t> Parser<'t> {
                 let slice = text
                     .get(usize::from(token.range.start())..usize::from(token.range.end()))
                     .unwrap_or_default();
-                newline_seen |= slice.contains(['\n', '\r', '\u{0B}', '\u{0C}']);
+                newline_seen = newline_seen || slice.contains(['\n', '\r', '\u{0B}', '\u{0C}']);
             } else if !token.kind.is_trivia() {
                 sig.push(index);
                 line_starts.push(newline_seen);
@@ -607,5 +644,26 @@ impl<'t> Parser<'t> {
                     | SyntaxKind::RBracket
                     | SyntaxKind::RDoubleBracket
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{lex, lex_after};
+
+    #[test]
+    fn lexing_after_spaces_is_lexing_the_spaces_too() {
+        for text in ["", "a", " a", "\n-- c\nA ::= é b- 'x'H", "\"open"] {
+            for start in [0, 1, 7] {
+                let padded = format!("{}{text}", " ".repeat(start));
+                let (tokens, errors) = lex_after(start, text);
+                let (all_tokens, all_errors) = lex(&padded);
+                let kinds = |tokens: &[super::Token]| {
+                    tokens.iter().map(|t| (t.kind, t.range)).collect::<Vec<_>>()
+                };
+                assert_eq!(kinds(&tokens), kinds(&all_tokens), "{start} {text:?}");
+                assert_eq!(errors, all_errors, "{start} {text:?}");
+            }
+        }
     }
 }

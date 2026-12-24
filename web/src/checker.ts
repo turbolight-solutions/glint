@@ -4,6 +4,7 @@ import { createEditor, highlightingSpec, markersSpec, replaceTextSpec } from "./
 import {
   ApiError,
   type AppliedErratum,
+  type ByteSpan,
   type CheckOptions,
   type CheckResponse,
   type ClosureTarget,
@@ -120,6 +121,16 @@ interface PendingModule {
   oid?: string;
   xml: boolean;
   tokens?: TokenRange;
+  /** Where the tokens are in the document as the corpus has it, once asked for; `null` when they are not found. */
+  span?: Promise<ByteSpan | null>;
+}
+
+function locate(module: PendingModule, tokens: TokenRange): Promise<ByteSpan | null> {
+  const request = { source: module.source, module: module.name, oid: module.oid, ...tokens, format: module.xml ? ("xml" as const) : ("text" as const) };
+  return api.locate(request).then(
+    (r) => r.span,
+    () => null,
+  );
 }
 
 function pendingModule(route: CheckerRoute): PendingModule | null {
@@ -328,7 +339,8 @@ export function createChecker(root: HTMLElement): CheckerView {
     revealPendingModule(tab);
   }
 
-  /** Puts the cursor where a link asked for, once the check has found the module: at its start, or at tokens of it. */
+  /** Puts the cursor where a link asked for, once the check has found the module: at its start, or at tokens of it.
+   *  `loadModule` goes to tokens sooner. */
   function revealPendingModule(tab: Tab): void {
     const wanted = tab.pendingModule;
     if (!wanted || !tab.result || !isActive(tab)) return;
@@ -347,8 +359,7 @@ export function createChecker(root: HTMLElement): CheckerView {
     const mine = tab.sequence;
     // The corpus knows nothing of a text that was edited since it was opened.
     const opened = tab.origin?.text === text;
-    const request = { source: module.source, module: module.name, oid: module.oid, ...tokens, format: module.xml ? ("xml" as const) : ("text" as const) };
-    const span = opened ? await api.locate(request).then((r) => r.span, () => null) : null;
+    const span = opened ? await (module.span ?? locate(module, tokens)) : null;
     if (!isActive(tab) || mine !== tab.sequence || tab.pendingModule || textOf(tab) !== text) return;
     const offsets = new OffsetMap(text);
     if (span) editor.reveal(offsets.toIndex(span.start), offsets.toIndex(span.end));
@@ -465,7 +476,11 @@ export function createChecker(root: HTMLElement): CheckerView {
       }
       const format = route.xml ? { format: "xml" as const } : {};
       const request = route.rfc !== undefined ? { rfc: route.rfc, ...format } : { draft: route.draft ?? "", ...format };
-      const response = await api.checkDocument(request, options(), signal);
+      const opening = api.checkDocument(request, options(), signal);
+      // Asked for along with the document, so that the answer is here when its text is.
+      const wanted = tab.pendingModule;
+      if (wanted?.tokens) wanted.span = locate(wanted, wanted.tokens);
+      const response = await opening;
       if (mine !== tab.sequence) return;
       const content = response.document.content ?? "";
       tab.fetching = false;
@@ -520,6 +535,13 @@ export function createChecker(root: HTMLElement): CheckerView {
     edit(tab, (state) => replaceTextSpec(state, module.text));
     tab.origin = { source: document, module: { name, oid }, text: textOf(tab) };
     syncChrome(tab);
+    // The text is on screen before it is checked, so go to the place at once.
+    const wanted = tab.pendingModule;
+    if (wanted?.tokens && isActive(tab)) {
+      tab.pendingModule = null;
+      await revealTokens(tab, wanted, wanted.tokens, 0);
+      if (mine !== tab.sequence) return;
+    }
     await runCheck(tab);
   }
 

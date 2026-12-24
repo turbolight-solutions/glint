@@ -1,6 +1,8 @@
 //! The set of loaded modules (the draft's own and those pulled from the corpus) and import resolution.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use glint_corpus::{CorpusProvider, ModuleRecord, Oid, preferred};
 use glint_syntax::ast::{self};
@@ -34,6 +36,52 @@ pub struct SourceUnit {
     pub text: String,
     pub root: SyntaxNode,
     pub syntax_errors: Vec<SyntaxError>,
+}
+
+/// A parsed text and the models of its modules, which depend on nothing else.
+#[derive(Debug)]
+struct ParsedUnit {
+    root: SyntaxNode,
+    syntax_errors: Vec<SyntaxError>,
+    modules: Vec<(ast::Module, Rc<ModuleModel>)>,
+}
+
+impl ParsedUnit {
+    fn new(parse: &Parse) -> Self {
+        let root = parse.syntax();
+        let modules = ast::SourceFile::cast(root.clone())
+            .into_iter()
+            .flat_map(|file| file.modules().collect::<Vec<_>>())
+            .filter_map(|node| {
+                let model = ModuleModel::build(&node)?;
+                Some((node, Rc::new(model)))
+            })
+            .collect();
+        Self {
+            syntax_errors: crate::legacy::without_legacy_name_errors(parse.errors(), &root),
+            root,
+            modules,
+        }
+    }
+}
+
+/// The corpus modules parsed so far, by their index in the corpus. A clone shares them, so that several graphs over
+/// one corpus parse each module once; it is good for that corpus only.
+#[derive(Debug, Clone, Default)]
+pub struct ParsedCorpus(Rc<RefCell<HashMap<usize, Rc<ParsedUnit>>>>);
+
+impl ParsedCorpus {
+    fn get(&self, record: usize, text: &str) -> Rc<ParsedUnit> {
+        if let Some(unit) = self.0.borrow().get(&record) {
+            return Rc::clone(unit);
+        }
+        let unit = Rc::new(ParsedUnit::new(&parse_source_with(
+            text,
+            ParseOptions::corpus(),
+        )));
+        self.0.borrow_mut().insert(record, Rc::clone(&unit));
+        unit
+    }
 }
 
 /// How an import was matched to a module.
@@ -86,7 +134,7 @@ pub struct LoadedModule {
     /// The document the module is from, whose modules an import by name alone finds first.
     pub document: Option<String>,
     pub node: ast::Module,
-    pub model: ModuleModel,
+    pub model: Rc<ModuleModel>,
     pub oid: Option<Oid>,
     pub imports: Vec<ResolvedImport>,
 }
@@ -175,7 +223,11 @@ impl<'c> ModuleGraph<'c> {
         }
         let parse = parse_source_with(BUILTIN_MODULE, ParseOptions::corpus());
         self.builtin = self
-            .add_unit(Origin::Builtin, BUILTIN_MODULE.to_owned(), &parse)
+            .add_unit(
+                Origin::Builtin,
+                BUILTIN_MODULE.to_owned(),
+                &ParsedUnit::new(&parse),
+            )
             .first()
             .copied();
     }
@@ -212,22 +264,17 @@ impl<'c> ModuleGraph<'c> {
 
     /// Adds the modules of an already parsed draft block and returns their ids.
     pub fn add_draft(&mut self, text: String, parse: &Parse) -> Vec<ModuleId> {
-        self.add_unit(Origin::Draft, text, parse)
+        self.add_unit(Origin::Draft, text, &ParsedUnit::new(parse))
     }
 
-    fn add_unit(&mut self, origin: Origin, text: String, parse: &Parse) -> Vec<ModuleId> {
+    fn add_unit(&mut self, origin: Origin, text: String, parsed: &ParsedUnit) -> Vec<ModuleId> {
         let source = SourceId(u32::try_from(self.units.len()).unwrap_or(u32::MAX));
-        let root = parse.syntax();
-        let Some(file) = ast::SourceFile::cast(root.clone()) else {
-            return Vec::new();
-        };
-        let syntax_errors = crate::legacy::without_legacy_name_errors(parse.errors(), &root);
         self.units.push(SourceUnit {
             id: source,
             origin,
             text,
-            root,
-            syntax_errors,
+            root: parsed.root.clone(),
+            syntax_errors: parsed.syntax_errors.clone(),
         });
         let document = match origin {
             Origin::Corpus { record } => self
@@ -239,10 +286,7 @@ impl<'c> ModuleGraph<'c> {
             Origin::Builtin => None,
         };
         let mut ids = Vec::new();
-        for node in file.modules() {
-            let Some(model) = ModuleModel::build(&node) else {
-                continue;
-            };
+        for (node, model) in &parsed.modules {
             let id = ModuleId(u32::try_from(self.modules.len()).unwrap_or(u32::MAX));
             let oid = match origin {
                 Origin::Corpus { record } => self
@@ -259,8 +303,8 @@ impl<'c> ModuleGraph<'c> {
                 source,
                 origin,
                 document: document.clone(),
-                node,
-                model,
+                node: node.clone(),
+                model: Rc::clone(model),
                 oid,
                 imports: vec![ResolvedImport::unresolved(); import_count],
             });
@@ -274,8 +318,8 @@ impl<'c> ModuleGraph<'c> {
             return Some(id);
         }
         let text = self.corpus.modules().get(record)?.text.clone();
-        let parse = parse_source_with(&text, ParseOptions::corpus());
-        let ids = self.add_unit(Origin::Corpus { record }, text, &parse);
+        let parsed = self.options.parsed.get(record, &text);
+        let ids = self.add_unit(Origin::Corpus { record }, text, &parsed);
         let name = self.corpus.modules().get(record)?.name.clone();
         let id = ids
             .iter()

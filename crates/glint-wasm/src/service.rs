@@ -13,7 +13,7 @@ use glint_corpus::{
     AppliedErratum, ArtifactsData, Corpus, CorpusData, CorpusProvider, DataError, DocumentBlock,
     DocumentRecord, Documents, ErrataFailure, LabelEvidence, LabelProblem, ModuleRecord, Oid,
     OidAssignment, ParseStatus, SCHEMA, SyntaxEra, document_title, draft_name, preferred,
-    rfc_number, unique_label,
+    rfc_number,
 };
 use glint_diag::{Diagnostic, FileId, ImportedErrata};
 use glint_extract::{
@@ -486,19 +486,6 @@ impl Service {
             .modules()
             .get(self.module_index(source, name, oid)?)
             .ok_or_else(|| ServiceError::not_found(format!("no module `{name}` in `{source}`")))?;
-        let label = unique_label(corpus, record);
-        let options = CheckOptions {
-            no_snippets: true,
-            ..CheckOptions::default()
-        };
-        let report = check_document(&label, &record.text, Format::Bare, corpus, &options);
-        let imports = report
-            .modules
-            .iter()
-            .find(|m| m.name == record.name)
-            .or(report.modules.first())
-            .map(|m| import_infos(&m.imports))
-            .unwrap_or_default();
         Ok(ModuleDetail {
             summary: ModuleListItem::new(record),
             rfc_status: record.rfc_status.clone(),
@@ -507,7 +494,6 @@ impl Service {
             exports: record.exports.clone(),
             sha256: record.sha256.clone(),
             text: record.text.clone(),
-            imports,
         })
     }
 
@@ -1038,7 +1024,6 @@ pub struct ModuleDetail {
     exports: glint_corpus::Exports,
     sha256: String,
     text: String,
-    imports: Vec<ImportInfo>,
 }
 
 pub(crate) fn parse_oid(text: &str) -> Result<Oid> {

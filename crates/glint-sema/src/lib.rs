@@ -25,8 +25,8 @@ pub use eval::{
 };
 pub use finding::{Finding, Loc, SourceId};
 pub use graph::{
-    Found, LoadedModule, Lookup, Matched, ModuleGraph, ModuleId, Origin, Peeled, QualifiedError,
-    ResolvedImport, SourceUnit,
+    Found, LoadedModule, Lookup, Matched, ModuleGraph, ModuleId, Origin, ParsedCorpus, Peeled,
+    QualifiedError, ResolvedImport, SourceUnit,
 };
 pub use legacy::{
     LEGACY_STRING_MODULES, LEGACY_STRING_TYPES, is_legacy_string_module, legacy_string_definition,
@@ -68,6 +68,8 @@ pub struct Options {
     pub oid_synonyms: bool,
     /// The document being checked, which is never evidence about itself in the label table.
     pub own_document: Option<String>,
+    /// The corpus modules that analyses with a clone of these options have parsed already.
+    pub parsed: ParsedCorpus,
 }
 
 impl Default for Options {
@@ -82,6 +84,7 @@ impl Default for Options {
             oid_labels: true,
             oid_synonyms: false,
             own_document: None,
+            parsed: ParsedCorpus::default(),
         }
     }
 }

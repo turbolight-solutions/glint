@@ -235,7 +235,7 @@ fn complete_in_block(
     });
     let model = module
         .and_then(|id| analysis.graph.module(id))
-        .map(|m| &m.model);
+        .map(|m| m.model.as_ref());
 
     if let Some(components) = oid_components(&before) {
         let evaluator = Evaluator::new(&analysis.graph);

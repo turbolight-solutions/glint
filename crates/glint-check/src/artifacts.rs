@@ -10,7 +10,7 @@ use glint_corpus::CorpusProvider;
 use glint_decode::{DecodeFinding, Decoded, SchemaState, Tlv, common_roots, decode, label_roots};
 use glint_diag::Severity;
 use glint_ir::{IrSet, Kind};
-use glint_sema::{ModuleGraph, ModuleId, SymbolKind};
+use glint_sema::{ModuleGraph, ModuleId, ParsedCorpus, SymbolKind};
 
 use crate::decode::{CorpusOracle, lower_corpus_root, with_corpus_module};
 
@@ -274,10 +274,11 @@ pub fn document_roots(corpus: &dyn CorpusProvider, document: &str) -> Vec<Candid
         .map(|(i, _)| i)
         .collect();
     let prefix = format!("{document}#");
+    let parsed = ParsedCorpus::default();
     indices
         .into_iter()
         .flat_map(|index| {
-            with_corpus_module(corpus, index, |analysis, name| {
+            with_corpus_module(corpus, index, &parsed, |analysis, name| {
                 let id = analysis.drafts.iter().copied().find(|&id| {
                     analysis
                         .graph
