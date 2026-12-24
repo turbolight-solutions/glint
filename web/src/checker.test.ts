@@ -872,7 +872,7 @@ describe("exporting modules", () => {
   }
 
   const buttons = (root: HTMLElement) => [...root.querySelectorAll<HTMLButtonElement>("#pane-modules .export-button")];
-  const REWRITES = { rename: true, renumber: true, builtin_strings: true };
+  const REWRITES = { rename: false, renumber: true, builtin_strings: true };
 
   async function openRfc(): Promise<HTMLElement> {
     const root = mount();

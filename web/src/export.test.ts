@@ -59,7 +59,7 @@ afterEach(() => {
 });
 
 describe("the export dialog", () => {
-  it("asks with every rewrite on, lists the modules and saves the answer's text", async () => {
+  it("asks with every rewrite on but renaming, lists the modules and saves the answer's text", async () => {
     const saved = recordDownloads();
     const call = useBackend(() => FILE);
     openExport(REQUEST);
@@ -67,7 +67,7 @@ describe("the export dialog", () => {
     await ready();
     expect(call.mock.calls[0]?.slice(0, 2)).toEqual([
       "closure",
-      [{ source: "rfc1000", rename: true, renumber: true, builtin_strings: true }],
+      [{ source: "rfc1000", rename: false, renumber: true, builtin_strings: true }],
     ]);
     expect(dialog().textContent).toContain("rfc2000#Base");
     expect(dialog().querySelector(".alert")).toBeNull();
@@ -98,8 +98,6 @@ describe("the export dialog", () => {
       (args[0] as ClosureRewrites).rename ? FILE : { result: "problems", problems: [clash] },
     );
     openExport(REQUEST);
-    await ready();
-    option("rename").click();
     await vi.waitFor(() => expect(dialog().textContent).toContain("two modules named Twin"));
     expect(dialog().textContent).toContain("rfc1#Twin");
     expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("Rename");
@@ -208,14 +206,15 @@ describe("the export dialog", () => {
     for (const key of ["rename", "renumber", "builtin_strings"] as const) {
       const help = dialog().querySelector(`button[aria-controls="export-${key}-help"]`) as HTMLButtonElement;
       const text = document.getElementById(`export-${key}-help`) as HTMLElement;
-      expect(option(key).checked).toBe(true);
+      const checked = option(key).checked;
+      expect(checked).toBe(key !== "rename");
       expect(option(key).getAttribute("aria-describedby")).toBe(text.id);
       expect(text.textContent).toContain("Example:");
       expect(help.getAttribute("aria-expanded")).toBe("false");
       help.click();
       expect(help.getAttribute("aria-expanded")).toBe("true");
       expect(text.classList).toContain("pinned");
-      expect(option(key).checked).toBe(true);
+      expect(option(key).checked).toBe(checked);
       help.click();
       expect(text.classList).not.toContain("pinned");
     }
@@ -247,6 +246,8 @@ describe("the export dialog", () => {
     );
     openExport(REQUEST);
     await ready();
+    option("rename").click();
+    await vi.waitFor(() => expect(dialog().querySelector(".export-rewrites")).not.toBeNull());
     const made = dialog().querySelector(".export-rewrites")?.textContent ?? "";
     for (const text of [
       "Module Twin of rfc2#Twin renamed to Twin-rfc2",
