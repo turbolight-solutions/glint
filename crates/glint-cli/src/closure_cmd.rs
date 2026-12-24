@@ -1,10 +1,13 @@
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args as ClapArgs;
+use clap::builder::NonEmptyStringValueParser;
 use glint_check::{
-    Closure, ClosureInput, ClosureOptions, Problem, Warning, closure, combined_file, written_sites,
+    Closure, ClosureInput, ClosureOptions, Problem, REPORT_MISSING, Warning, closure,
+    combined_file, written_sites,
 };
 use glint_corpus::{Corpus, CorpusProvider, Oid};
 
@@ -18,6 +21,9 @@ pub struct Args {
     /// document defines the name twice
     #[arg(long = "module", value_name = "DOC#NAME[@OID]")]
     modules: Vec<String>,
+    /// A corpus document to start from every module of, such as `rfc5280`
+    #[arg(long = "document", value_name = "DOC", value_parser = NonEmptyStringValueParser::new())]
+    documents: Vec<String>,
     /// Directory to write `modules/<Name>.asn` per module, `modules.tsv` and `combined.asn` to; it must be empty
     /// or absent
     #[arg(short, long, value_name = "DIR")]
@@ -40,6 +46,10 @@ pub struct Args {
     /// tag, which current ASN.1 has built in, and the imports of them
     #[arg(long)]
     builtin_strings: bool,
+    /// Write the set even when an imported module is not found, with a warning and a notice at the top of
+    /// `combined.asn`
+    #[arg(long)]
+    allow_missing: bool,
 }
 
 /// The module texts the closure starts from, or every reason one cannot be read.
@@ -55,17 +65,50 @@ fn gather(args: &Args, corpus: &Corpus) -> Result<Vec<ClosureInput>, Vec<String>
             Err(error) => problems.push(format!("{}: cannot read: {error}", path.display())),
         }
     }
+    let mut indexes = Vec::new();
     for reference in &args.modules {
         match corpus_module(corpus, reference) {
-            Ok(record) => inputs.push(ClosureInput::Corpus { record }),
+            Ok(index) => indexes.push(index),
             Err(problem) => problems.push(format!("{reference}: {problem}")),
         }
     }
+    for document in &args.documents {
+        match document_modules(corpus, document) {
+            Ok(of_document) => indexes.extend(of_document),
+            Err(problem) => problems.push(format!("{document}: {problem}")),
+        }
+    }
+    // A module given twice, or both by itself and with its document, is one input.
+    let mut given = HashSet::new();
+    indexes.retain(|&index| given.insert(index));
+    inputs.extend(
+        indexes
+            .into_iter()
+            .map(|record| ClosureInput::Corpus { record }),
+    );
     if problems.is_empty() {
         Ok(inputs)
     } else {
         Err(problems)
     }
+}
+
+/// The indexes of the corpus modules of `document`, of which there is at least one.
+fn document_modules(corpus: &Corpus, document: &str) -> Result<Vec<usize>, &'static str> {
+    if document.contains('#') {
+        return Err("not a document; --module takes one module of a document");
+    }
+    let indexes: Vec<usize> = corpus
+        .modules()
+        .iter()
+        .enumerate()
+        .filter(|(_, module)| module.source.document.eq_ignore_ascii_case(document))
+        .map(|(index, _)| index)
+        .collect();
+    if indexes.is_empty() {
+        return Err("the corpus has no module of this document");
+    }
+    Ok(indexes)
 }
 
 /// The index of the corpus module `DOC#NAME[@OID]`.
@@ -131,8 +174,8 @@ pub fn run(args: &Args) -> ExitCode {
         Ok(pins) => pins,
         Err(message) => return failure(&message),
     };
-    if args.files.is_empty() && args.modules.is_empty() {
-        return failure("give module files or --module DOC#NAME");
+    if args.files.is_empty() && args.modules.is_empty() && args.documents.is_empty() {
+        return failure("give module files, --module DOC#NAME or --document DOC");
     }
     if let Err(message) = check_out_dir(&args.out) {
         return failure(&message);
@@ -145,13 +188,13 @@ pub fn run(args: &Args) -> ExitCode {
         Ok(inputs) => inputs,
         Err(problems) => return incomplete(&problems),
     };
-    let rewrites = ClosureOptions {
+    let options = ClosureOptions {
         rename: args.rename,
         renumber: args.renumber,
         builtin_strings: args.builtin_strings,
-        allow_missing: false,
+        allow_missing: args.allow_missing,
     };
-    let result = match closure(&inputs, &corpus, &pins, rewrites) {
+    let result = match closure(&inputs, &corpus, &pins, options) {
         Ok(result) => result,
         Err(problems) => {
             let mut lines: Vec<String> = problems.iter().map(Problem::to_string).collect();
@@ -160,6 +203,9 @@ pub fn run(args: &Args) -> ExitCode {
                 .any(|p| matches!(p, Problem::SameName { .. }))
             {
                 lines.push("--rename gives each module a name of its own".to_owned());
+            }
+            if problems.iter().any(|p| matches!(p, Problem::Missing(_))) {
+                lines.push("--allow-missing writes the set without what is not found".to_owned());
             }
             return incomplete(&lines);
         }
@@ -215,6 +261,13 @@ fn fixed_by(warning: &Warning) -> &'static str {
 fn report(result: &Closure) {
     for warning in &result.warnings {
         eprintln!("glint: warning: {warning} ({})", fixed_by(warning));
+    }
+    if result
+        .warnings
+        .iter()
+        .any(|w| matches!(w, Warning::Missing(_)))
+    {
+        eprintln!("glint: {}", REPORT_MISSING.join(" "));
     }
     for rename in &result.module_renames {
         eprintln!(
