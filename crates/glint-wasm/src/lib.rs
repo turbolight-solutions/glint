@@ -103,6 +103,11 @@ impl Glint {
             .map_err(|e| js_error(&e))
     }
 
+    /// The documents `checkDocument` opens by name: `{ documents: [id] }`.
+    pub fn documents(&self) -> String {
+        json(&self.service.documents())
+    }
+
     pub fn modules(&self, query: &str, offset: usize, limit: usize) -> String {
         json(&self.service.modules(query, offset, Some(limit)))
     }

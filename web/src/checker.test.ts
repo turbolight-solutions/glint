@@ -243,6 +243,26 @@ describe("checker tabs", () => {
     await vi.waitFor(() => expect(titles(root)).toHaveLength(2));
   });
 
+  it("suggests the documents of the corpus in the Open field and opens the chosen one", async () => {
+    const call = useBackend((method, args) => {
+      if (method === "documents") return { documents: ["draft-a-b-01", "rfc5280", "rfc5912"] };
+      const name = `rfc${(args[0] as { rfc: number }).rfc}`;
+      return { ...RESPONSE, document: { name, format: "bare" as const, content: `-- body of ${name}` } };
+    });
+    const root = mount();
+    createChecker(root);
+    root.hidden = false;
+    const input = root.querySelector<HTMLInputElement>("#checker-target") as HTMLInputElement;
+    const offered = () => [...root.querySelectorAll("#checker-target-list [role=option]")].map((o) => o.textContent);
+    input.focus();
+    input.value = "RFC 5";
+    input.dispatchEvent(new InputEvent("input", { inputType: "insertText" }));
+    await vi.waitFor(() => expect(offered()).toEqual(["rfc5280", "rfc5912"]));
+    root.querySelectorAll<HTMLElement>("#checker-target-list [role=option]")[1]?.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("body of rfc5912"));
+    expect(call.mock.calls.map((c) => c[0])).toEqual(["documents", "checkDocument"]);
+  });
+
   it("switches back to a tab with its text and findings", async () => {
     stubFetch();
     const root = mount();

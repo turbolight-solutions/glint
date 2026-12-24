@@ -19,10 +19,11 @@ import {
   api,
   moduleLabel,
 } from "./api";
+import { createCombobox } from "./combobox";
 import { append, debounce, h, replace } from "./dom";
 import { openExport } from "./export";
 import { OffsetMap } from "./offsets";
-import { draftHash, hashForTarget, moduleHash, oidHash, type Route, rfcHash, workbenchHash } from "./router";
+import { draftHash, hashForTarget, moduleHash, oidHash, type Route, rfcHash, targetQuery, workbenchHash } from "./router";
 import { createTabStrip, nextActive } from "./tabs";
 
 const AUTO_CHECK_MS = 500;
@@ -138,12 +139,16 @@ export function createChecker(root: HTMLElement): CheckerView {
   // Counts the clicks on an export button: when an export has to wait for a check, only the last click opens a dialog.
   let exportClicks = 0;
 
-  const target = h("input", {
-    class: "form-control",
-    type: "text",
+  const targetCombo = createCombobox({
+    id: "checker-target",
     placeholder: "draft-ietf-lamps-foo-03 or RFC 5280",
-    "aria-label": "Draft name or RFC number",
+    label: "Draft name or RFC number",
+    toggleLabel: "Show the drafts and RFCs of the corpus",
+    emptyText: "Loading the corpus…",
+    toQuery: targetQuery,
+    onChoose: submitTarget,
   });
+  const target = targetCombo.input;
   const formatSelect = h(
     "select",
     { class: "form-select form-select-sm w-auto", "aria-label": "Document format" },
@@ -1268,6 +1273,25 @@ export function createChecker(root: HTMLElement): CheckerView {
     );
   }
 
+  let documentsOffered = false;
+  /** Offers the documents of the corpus in the Open field, once; without them, names can still be typed. */
+  async function offerDocuments(): Promise<void> {
+    if (documentsOffered) return;
+    try {
+      const { documents } = await api.documents();
+      documentsOffered = documents.length > 0;
+      targetCombo.setEmptyText("The corpus data is not available.");
+      targetCombo.setOptions(documents);
+    } catch (error) {
+      console.error("glint: could not list the documents of the corpus:", error);
+      targetCombo.setEmptyText("The documents of the corpus could not be listed.");
+    }
+  }
+
+  targetCombo.element.classList.add("mb-2");
+  targetCombo.element.append(h("button", { class: "btn btn-outline-primary", type: "submit" }, "Open"));
+  target.addEventListener("focus", () => void offerDocuments());
+
   root.className = "view view-checker";
   append(leftPane, [
     h(
@@ -1279,7 +1303,7 @@ export function createChecker(root: HTMLElement): CheckerView {
           submitTarget();
         },
       },
-      h("div", { class: "input-group input-group-sm mb-2" }, target, h("button", { class: "btn btn-outline-primary", type: "submit" }, "Open")),
+      targetCombo.element,
       h(
         "div",
         { class: "d-flex flex-wrap gap-2 align-items-center" },

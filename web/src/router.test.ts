@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { corpusHash, draftHash, hashForTarget, moduleHash, parseHash, rfcHash, rootRoute, workbenchHash } from "./router";
+import { corpusHash, draftHash, hashForTarget, moduleHash, parseHash, rfcHash, rootRoute, targetQuery, workbenchHash } from "./router";
 
 describe("parseHash", () => {
   it("defaults to the checker", () => {
@@ -141,3 +141,14 @@ describe("workbench routes", () => {
   });
 });
 
+describe("targetQuery", () => {
+  it("reads a number as an RFC's, however it is written", () => {
+    for (const typed of ["52", "RFC 52", "rfc-52", " rfc52 "]) expect(targetQuery(typed)).toBe("rfc52");
+  });
+
+  it("leaves anything else as it is", () => {
+    expect(targetQuery("draft-ietf-lamps-foo-03")).toBe("draft-ietf-lamps-foo-03");
+    expect(targetQuery("rfc5280.xml")).toBe("rfc5280.xml");
+    expect(targetQuery("RFC ")).toBe("RFC");
+  });
+});
