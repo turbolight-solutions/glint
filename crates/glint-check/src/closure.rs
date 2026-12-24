@@ -34,9 +34,10 @@ use glint_sema::{
     placeholder_arc,
 };
 use glint_syntax::{ParseOptions, SyntaxKind, SyntaxNode, TextRange, TextSize, parse_source_with};
+use serde::{Serialize, Serializer};
 
 /// A definition of a built-in string type that the closure commented out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BuiltinDefinition {
     /// The module, by its name in the closure.
     pub module: String,
@@ -44,7 +45,7 @@ pub struct BuiltinDefinition {
 }
 
 /// An import of a commented-out definition that the closure commented out too.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BuiltinImport {
     /// The importing module, by its name in the closure.
     pub importer: String,
@@ -67,7 +68,7 @@ pub struct ClosureOptions {
 }
 
 /// An import that no module answers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MissingImport {
     pub name: String,
     /// The object identifier in the `FROM` clause, as written.
@@ -88,7 +89,8 @@ impl fmt::Display for MissingImport {
 
 /// Something in the closure that a compiler which finds imports by name may reject, left as written because the
 /// option that fixes it was not given, or because nothing fixes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Warning {
     /// No module answers an import, which `allow_missing` allows: the set is incomplete.
     Missing(MissingImport),
@@ -167,7 +169,8 @@ pub enum ClosureInput {
     Context { label: String, text: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     Input,
     Dependency,
@@ -193,7 +196,8 @@ pub struct ClosureModule {
 }
 
 /// What an object identifier arc identifies.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(tag = "kind", content = "name", rename_all = "snake_case")]
 pub enum OidKey {
     Module(String),
     Value(String),
@@ -208,7 +212,8 @@ impl fmt::Display for OidKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArcOrigin {
     /// Taken from where the key already has this number.
     Copied {
@@ -226,10 +231,27 @@ impl fmt::Display for ArcOrigin {
     }
 }
 
+/// Writes an arc as text: a reader of JSON may keep only 53 bits of a number (JavaScript does).
+fn arc_as_text<S: Serializer>(arc: &u128, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(arc)
+}
+
+fn numbers_as_text<S: Serializer>(
+    numbers: &[(u128, Vec<String>)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        numbers
+            .iter()
+            .map(|(arc, sources)| (arc.to_string(), sources)),
+    )
+}
+
 /// A number given to the placeholder arcs of one key.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ArcFill {
     pub key: OidKey,
+    #[serde(serialize_with = "arc_as_text")]
     pub arc: u128,
     pub origin: ArcOrigin,
     /// The modules whose text was changed, each with what the author had written.
@@ -237,7 +259,7 @@ pub struct ArcFill {
 }
 
 /// An import renamed to the module its identifier resolved to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Rename {
     pub importer: String,
     pub from: String,
@@ -245,7 +267,7 @@ pub struct Rename {
 }
 
 /// A module given a new name because the closure needs another module of its name.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModuleRename {
     /// The corpus label or input label of the module.
     pub source: String,
@@ -272,7 +294,8 @@ pub struct Closure {
 }
 
 /// Why the closure is not complete.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Problem {
     /// The input holds no module definition.
     NoModule { input: String },
@@ -283,6 +306,7 @@ pub enum Problem {
     /// The key has two different numbers in the set or the corpus.
     ArcConflict {
         key: OidKey,
+        #[serde(serialize_with = "numbers_as_text")]
         numbers: Vec<(u128, Vec<String>)>,
     },
 }

@@ -435,12 +435,7 @@ impl Service {
         name: &str,
         oid: Option<&str>,
     ) -> Result<usize> {
-        let wanted_oid = oid
-            .map(|text| {
-                text.parse::<Oid>()
-                    .map_err(|_| ServiceError::bad_request(format!("`{text}` is not a dotted OID")))
-            })
-            .transpose()?;
+        let wanted_oid = oid.map(parse_oid).transpose()?;
         let corpus = &self.corpus;
         let candidates: Vec<usize> = corpus
             .by_name(name)
@@ -1005,7 +1000,12 @@ pub struct ModuleDetail {
     imports: Vec<ImportInfo>,
 }
 
-fn source_matches(module: &ModuleRecord, source: &str) -> bool {
+pub(crate) fn parse_oid(text: &str) -> Result<Oid> {
+    text.parse()
+        .map_err(|_| ServiceError::bad_request(format!("`{text}` is not a dotted OID")))
+}
+
+pub(crate) fn source_matches(module: &ModuleRecord, source: &str) -> bool {
     let label = module.source.label();
     if label.eq_ignore_ascii_case(source) {
         return true;
