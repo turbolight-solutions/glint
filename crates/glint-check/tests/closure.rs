@@ -1333,3 +1333,32 @@ fn the_document_of_one_input_does_not_decide_a_name_only_import_of_another() {
     assert!(text_of(&result, "Mine").contains("FROM Explicit-rfc5280"));
     assert!(text_of(&result, "Implicit").contains("FROM Explicit-rfc2459"));
 }
+
+#[test]
+fn a_missing_name_imported_by_two_identifiers_is_two_missing_modules() {
+    let import = |name: &str, from: &str| {
+        input(&format!(
+            "{name} DEFINITIONS ::= BEGIN IMPORTS X FROM Gone {from}; Y ::= X END"
+        ))
+    };
+    let problems = closure(
+        &[
+            import("A", "{ iso(1) 9 8 }"),
+            import("B", "{ 1 9 7 }"),
+            // The identifier of A, written another way.
+            import("C", "{1 9 8}"),
+        ],
+        &corpus(Vec::new()),
+        &[],
+        AS_WRITTEN,
+    )
+    .unwrap_err();
+    let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        problems,
+        [
+            "Gone (not found; FROM { 1 9 7 }; imported by B)",
+            "Gone (not found; FROM { iso(1) 9 8 }; imported by A, C)"
+        ]
+    );
+}
