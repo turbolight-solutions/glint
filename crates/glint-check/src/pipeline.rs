@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use glint_corpus::CorpusProvider;
 use glint_diag::{Diagnostic, FileId, Files, ImportedErrata, Label, LineIndex, Severity};
-use glint_extract::{Block, BlockKind, Extraction, Format, extract};
+use glint_extract::{Block, BlockKind, Extraction, Format, ReferenceKind, document_text, extract};
 use glint_sema::{
     DraftSource, Finding, FragmentSource, Loc, Matched, ModuleId, Options, Origin, ParsedCorpus,
     SnippetOptions, SourceId, analyze_with_context, is_ignored, reverse_check,
@@ -11,6 +11,7 @@ use glint_sema::{
 use glint_syntax::{ParseOptions, parse_source_with};
 
 use crate::Config;
+use crate::specifications::{self, Specification};
 
 /// Everything a check needs besides the document and the corpus.
 #[derive(Debug, Clone, Default)]
@@ -379,11 +380,24 @@ pub fn check_extraction(
         .filter_map(|module| curation(corpus, module))
         .collect();
 
+    // The text of an RFCXML document checked with its declared blocks is plain text.
+    let text_format = if extraction.blocks_declared {
+        Format::Text
+    } else {
+        extraction.format
+    };
+    diagnostics.extend(specification_diagnostics(
+        &mut mapper,
+        text,
+        text_format,
+        &analysis,
+    ));
+
     if options.config.examples.check {
         diagnostics.extend(example_diagnostics(
             &mut mapper,
             text,
-            &extraction,
+            text_format,
             &analysis,
             corpus,
             options.config.examples.identified,
@@ -424,22 +438,79 @@ pub fn check_extraction(
     }
 }
 
+/// The ASN.1 specifications the document uses and does not normatively reference (W210, W211).
+fn specification_diagnostics(
+    mapper: &mut Mapper<'_>,
+    text: &str,
+    format: Format,
+    analysis: &glint_sema::Analysis<'_>,
+) -> Vec<Diagnostic> {
+    let uses = specifications::notation(&analysis.graph, &analysis.drafts);
+    if uses.is_empty() {
+        return Vec::new();
+    }
+    let document = document_text(text, format);
+    if document.references.is_empty() {
+        return Vec::new();
+    }
+    let citations = specifications::citations(text, &document.references);
+    let mut places: Vec<(Specification, String, Label)> = Vec::new();
+    for (spec, used) in uses {
+        let label = mapper.label_for(&analysis.graph, used.loc);
+        places.push((spec, used.construct, label));
+    }
+    for (spec, range) in specifications::encoding_rules(text, &document.body) {
+        let mention = text.get(range.clone()).unwrap_or_default();
+        let words: Vec<&str> = mention.split_whitespace().collect();
+        let label = Label::new(mapper.document, range, &mapper.document_index);
+        places.push((spec, format!("`{}`", words.join(" ")), label));
+    }
+    let mut out = Vec::new();
+    for (spec, construct, used) in places {
+        let mut cited = citations.iter().filter(|c| c.spec == spec);
+        if cited
+            .clone()
+            .any(|c| c.kind != ReferenceKind::Informative || spec.may_be_informative())
+        {
+            continue;
+        }
+        out.push(match cited.next() {
+            Some(citation) => Diagnostic::new(
+                "W211",
+                format!("{spec} is only an informative reference, but the document uses it"),
+                Label::new(
+                    mapper.document,
+                    citation.range.clone(),
+                    &mapper.document_index,
+                ),
+            )
+            .with_secondary(used.with_text(format!("{construct} is defined in {spec}")))
+            .with_help("move it to the normative references"),
+            None => Diagnostic::new(
+                "W210",
+                format!("{construct} is defined in {spec}, which the document does not reference"),
+                used,
+            )
+            .with_help(format!(
+                "add ITU-T Recommendation {spec} | {}, \"{}\", to the normative references",
+                spec.iso_number(),
+                spec.title()
+            )),
+        });
+    }
+    out
+}
+
 /// Decodes the PEM examples of the document as the type each is identified as, its own modules' types tried before the
 /// common corpus roots (Codegen and Decoder Design, Example artifacts: Examples in a checked draft).
 fn example_diagnostics(
     mapper: &mut Mapper<'_>,
     text: &str,
-    extraction: &Extraction,
+    format: Format,
     analysis: &glint_sema::Analysis<'_>,
     corpus: &dyn CorpusProvider,
     identified: bool,
 ) -> Vec<Diagnostic> {
-    // The text of an RFCXML document checked with its declared blocks is plain text.
-    let format = if extraction.blocks_declared {
-        Format::Text
-    } else {
-        extraction.format
-    };
     let scan = glint_extract::artifacts::pem_blocks(text, format);
     if scan.blocks.is_empty() && scan.findings.is_empty() {
         return Vec::new();

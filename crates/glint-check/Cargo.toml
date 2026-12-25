@@ -16,6 +16,7 @@ glint-sema = { workspace = true }
 glint-diag = { workspace = true }
 glint-decode = { workspace = true }
 glint-ir = { workspace = true }
+regex = { workspace = true }
 toml = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

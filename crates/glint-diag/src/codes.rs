@@ -467,6 +467,18 @@ const CODES: &[CodeInfo] = &[
         basis: "policy",
     },
     CodeInfo {
+        code: "W210",
+        severity: Severity::Warning,
+        title: "The document uses an ASN.1 specification (X.680–X.683, X.690, X.691, X.696) that its references do not list",
+        basis: "policy",
+    },
+    CodeInfo {
+        code: "W211",
+        severity: Severity::Warning,
+        title: "The document uses an ASN.1 specification (X.680–X.683, X.690) that only its informative references list",
+        basis: "policy",
+    },
+    CodeInfo {
         code: "E300",
         severity: Severity::Error,
         title: "Snippet in the text differs from the module definition of the same name; the normal forms are not identical",

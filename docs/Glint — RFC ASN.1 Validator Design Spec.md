@@ -225,6 +225,8 @@ Checks run per module after import resolution. Each code has a default severity,
 | `E183` | Referenced component lies in a different alternative of a `CHOICE` that contains the referencing component | X.682 10.14 | error |
 | `E184` | Contents constraint (`CONTAINING`, `ENCODED BY`) on a type other than `OCTET STRING` or a `BIT STRING` without named bits, combined with any other constraint (directly or via a type reference), or with an `ENCODED BY` value that is not an OID | X.682 11.2–11.3 | error |
 | `E185` | `CONSTRAINED BY` parameter not of a permitted form: a value or object without its governor, or a governor of the wrong kind | X.682 9.3 | error |
+| `W210` | The document uses an ASN.1 specification that its references do not list (see "Specification references") | policy | warning |
+| `W211` | The document uses an ASN.1 specification that only its informative references list | policy | warning |
 
 Effective tags follow X.680 exactly:
 
@@ -256,6 +258,15 @@ For every type reachable from a module, the model provides:
 The model is serializable (`serde`) and covered by snapshot tests. Opaque legacy nodes and opaque external modules appear as explicit `Opaque` entries, never silently missing.
 
 Planned follow-up (post-v1, M8): a directive such as `-- glint: decode Module.Type` above a hex, base64 or PEM block triggers DER decoding, type checking and DER canonical-form checks; plus `glint decode --type Module.Type <file>`.
+
+### Specification references
+
+**Decision (issue #16):** a document that defines a module must reference, normatively, the ASN.1 specifications it uses. `glint-check` compares two lists:
+
+- **What the document uses**, with the place of each first use. The notation comes from the modules, as `glint_sema::notation_uses` reads their syntax trees: X.680 for any module, X.681 for information object classes, objects, sets and field types, X.682 for table, contents and user-defined constraints, X.683 for parameterized definitions and references. What it cannot tell (a governor from an unavailable module, the tokens of an object's settings) is not counted. The encoding rules come from the text, which has to name them: X.690 (`DER`, `BER`, or a full name), X.691 (`UPER`, Packed Encoding Rules), X.696 (`OER`, `COER`, Octet Encoding Rules). `PER`, `CER` and `XER` alone are other things too often.
+- **What it references**, from the reference lists that `glint_extract::document_text` finds: `<references>` in RFCXML (by title, nested lists too, with entries written out or included), sections titled "Normative References" and the like in text, the `normative:` and `informative:` keys of a kramdown-rfc header and the citations that choose a list (`{{!X680}}`, `[@!X680]`) in Markdown, for the `<reference>` elements of mmark too. An entry counts by the ITU-T or ISO/IEC number anywhere in it, so one entry may stand for several specifications. X.208 and X.209 count as X.680 and X.690, which replaced them.
+
+A specification in no list is `W210`; one only in informative lists is `W211`, except X.691 and X.696: a document may name PER or OER only to compare them (RFC 4910). A list that does not say its kind (RFCs before the split) is accepted. The check says nothing about a document with no module (a snippet quotes another document's ASN.1), with no reference list (a part of a document, a bare `.asn` file), or whose modules are SMI.
 
 ## Document extraction
 

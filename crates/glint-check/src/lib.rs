@@ -9,6 +9,7 @@ mod decode;
 mod pipeline;
 mod search;
 mod source;
+mod specifications;
 
 pub use closure::{
     ArcFill, ArcOrigin, BuiltinDefinition, BuiltinImport, Closure, ClosureInput, ClosureModule,

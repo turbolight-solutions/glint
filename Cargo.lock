@@ -653,6 +653,7 @@ dependencies = [
  "glint-sema",
  "glint-syntax",
  "insta",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

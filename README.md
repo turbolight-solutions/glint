@@ -4,7 +4,7 @@
 >
 > A web UI is available at <https://glint.turbolightsolutions.com>.
 
-Glint (binary `glint`) is an ASN.1 checker for Internet-Draft and RFC authors. It parses modules per ITU-T X.680–X.683 (2021), resolves `IMPORTS` against a corpus of every ASN.1 module published in an RFC or an active Internet-Draft, and verifies that ASN.1 quoted in a draft's prose matches the draft's own module.
+Glint (binary `glint`) is an ASN.1 checker for Internet-Draft and RFC authors. It parses modules per ITU-T X.680–X.683 (2021), resolves `IMPORTS` against a corpus of every ASN.1 module published in an RFC or an active Internet-Draft, and verifies that ASN.1 quoted in a draft's prose matches the draft's own module. It also reports the ASN.1 specifications (X.680–X.683, X.690 and others) that a draft uses but does not normatively reference.
 
 The full design is in [`docs/`](docs/). Work follows the milestones in that spec; **M1 (X.680 core syntax)**, **M2 (extraction)**, **M3 (corpus, imports, core semantics)**, **M4 (X.681–X.683)**, **M5 (snippet consistency)**, **M6 (web UI)** and **M7 (distribution)** are what exist today.
 
