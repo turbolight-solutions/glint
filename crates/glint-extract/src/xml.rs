@@ -192,15 +192,15 @@ fn appendix_letter(count: u32) -> String {
         .map_or_else(|| count.to_string(), String::from)
 }
 
-fn position(reader: &Reader<&[u8]>) -> usize {
+pub(crate) fn position(reader: &Reader<&[u8]>) -> usize {
     usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX)
 }
 
-fn local_name(start: &BytesStart<'_>) -> String {
+pub(crate) fn local_name(start: &BytesStart<'_>) -> String {
     start.local_name().as_ref().to_owned()
 }
 
-fn attribute(start: &BytesStart<'_>, name: &str) -> Option<String> {
+pub(crate) fn attribute(start: &BytesStart<'_>, name: &str) -> Option<String> {
     start
         .attributes()
         .with_checks(false)
@@ -209,7 +209,7 @@ fn attribute(start: &BytesStart<'_>, name: &str) -> Option<String> {
         .map(|attr| decode_entities(&attr.value))
 }
 
-fn decode_entities(raw: &str) -> String {
+pub(crate) fn decode_entities(raw: &str) -> String {
     let mut out = String::new();
     let mut rest = raw;
     while let Some(at) = rest.find('&') {

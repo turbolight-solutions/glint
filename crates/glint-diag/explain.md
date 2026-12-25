@@ -1087,6 +1087,70 @@ M DEFINITIONS ::= BEGIN
 END
 ```
 
+## W210
+
+The document has an ASN.1 module and uses an ITU-T Recommendation that its references do not list. A reader needs the specification of a notation to read it, so it belongs in the normative references. Each Recommendation is reported once, where it is first used:
+
+- X.680, the basic notation, for every module;
+- X.681 for information object classes, objects, object sets and field types (`ALGORITHM.&id`);
+- X.682 for table, contents (`CONTAINING`) and user-defined (`CONSTRAINED BY`) constraints;
+- X.683 for parameterized definitions and references (`AlgorithmIdentifier{...}`);
+- X.690 (BER, CER, DER), X.691 (PER) and X.696 (OER) when the text names those encoding rules.
+
+A reference counts by its ITU-T number or by its ISO/IEC number (8824-1 to 8824-4, 8825-1, 8825-2, 8825-7); one entry may name several, and `X.680 - X.683` names all four. X.208 and X.209, of 1988, count as X.680 and X.690. A document with no reference list, and a module written in SMI, are not checked.
+
+```xml bad
+<rfc><middle><section><name>Module</name>
+<sourcecode type="asn.1">
+M DEFINITIONS ::= BEGIN
+  T ::= SEQUENCE { a INTEGER }
+END
+</sourcecode></section></middle>
+<back><references><name>Normative References</name>
+<reference anchor="RFC5280"/>
+</references></back></rfc>
+```
+
+```xml good
+<rfc><middle><section><name>Module</name>
+<sourcecode type="asn.1">
+M DEFINITIONS ::= BEGIN
+  T ::= SEQUENCE { a INTEGER }
+END
+</sourcecode></section></middle>
+<back><references><name>Normative References</name>
+<reference anchor="X680"><seriesInfo name="ITU-T Recommendation" value="X.680"/></reference>
+</references></back></rfc>
+```
+
+## W211
+
+The document has an ASN.1 module and uses an ITU-T Recommendation (see `W210`) that only its informative references list. Move the entry to the normative references. A list that does not say which kind it is, as in RFCs that do not split their references, is accepted. So is an informative reference to X.691 (PER) or X.696 (OER), which documents often name only in a comparison.
+
+```xml bad
+<rfc><middle><section><name>Module</name>
+<sourcecode type="asn.1">
+M DEFINITIONS ::= BEGIN
+  T ::= SEQUENCE { a INTEGER }
+END
+</sourcecode></section></middle>
+<back><references><name>Informative References</name>
+<reference anchor="X680"><seriesInfo name="ITU-T Recommendation" value="X.680"/></reference>
+</references></back></rfc>
+```
+
+```xml good
+<rfc><middle><section><name>Module</name>
+<sourcecode type="asn.1">
+M DEFINITIONS ::= BEGIN
+  T ::= SEQUENCE { a INTEGER }
+END
+</sourcecode></section></middle>
+<back><references><name>Normative References</name>
+<reference anchor="X680"><seriesInfo name="ITU-T Recommendation" value="X.680"/></reference>
+</references></back></rfc>
+```
+
 ## E300
 
 The ASN.1 quoted in the text of a draft is not the same as the definition of the same name in a module. Glint compares the two in the normal form of X.680 Annex C.3 (without white space and comments, with component order, tags and extension parts made explicit), so reordering `CHOICE` alternatives alone is not an error, but a changed tag, a renamed component, a dropped `OPTIONAL` or a changed constraint is. The primary label is the first difference in the snippet; the secondary label is the matching place in the module.
