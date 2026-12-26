@@ -24,5 +24,5 @@ pub use record::{
     AppliedErratum, BODY_DRAFT, BODY_RFC, CorpusData, CorpusInfo, DocumentRecord, ErrataFailure,
     ErratumPatch, Exports, HunkLines, IanaModuleId, ModuleRecord, ModuleSource, OidAssignment,
     OidHint, OverrideTier, ParseStatus, SourceKind, SyntaxEra, document_title, draft_name,
-    rfc_number, same_document,
+    rfc_number, same_document, split_draft,
 };

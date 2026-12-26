@@ -3,7 +3,9 @@ use std::ops::Range;
 
 use glint_corpus::CorpusProvider;
 use glint_diag::{Diagnostic, FileId, Files, ImportedErrata, Label, LineIndex, Severity};
-use glint_extract::{Block, BlockKind, Extraction, Format, ReferenceKind, document_text, extract};
+use glint_extract::{
+    Block, BlockKind, DocumentText, Extraction, Format, ReferenceKind, document_text, extract,
+};
 use glint_sema::{
     DraftSource, Finding, FragmentSource, Loc, Matched, ModuleId, Options, Origin, ParsedCorpus,
     SnippetOptions, SourceId, analyze_with_context, is_ignored, reverse_check,
@@ -11,6 +13,7 @@ use glint_sema::{
 use glint_syntax::{ParseOptions, parse_source_with};
 
 use crate::Config;
+use crate::cited_drafts::cited_drafts;
 use crate::specifications::{self, Specification};
 
 /// Everything a check needs besides the document and the corpus.
@@ -294,11 +297,25 @@ pub fn check_extraction(
     let mut block_of_source = module_blocks;
     block_of_source.extend(fragment_blocks);
 
+    // The text of an RFCXML document checked with its declared blocks is plain text.
+    let text_format = if extraction.blocks_declared {
+        Format::Text
+    } else {
+        extraction.format
+    };
+    // Only findings about modules use the reference lists.
+    let divided_text = if sources.is_empty() {
+        DocumentText::default()
+    } else {
+        document_text(text, text_format)
+    };
+
     let mut sema_options = Options {
         pins: options.config.pins.clone().into_iter().collect(),
         placeholders: options.config.oid.placeholders.clone(),
         oid_synonyms: options.config.oid.synonym_labels,
         own_document: document_id(name),
+        cited_drafts: cited_drafts(text, &divided_text.references),
         ..Options::default()
     };
     for (module, pin) in &options.pins {
@@ -380,16 +397,10 @@ pub fn check_extraction(
         .filter_map(|module| curation(corpus, module))
         .collect();
 
-    // The text of an RFCXML document checked with its declared blocks is plain text.
-    let text_format = if extraction.blocks_declared {
-        Format::Text
-    } else {
-        extraction.format
-    };
     diagnostics.extend(specification_diagnostics(
         &mut mapper,
         text,
-        text_format,
+        &divided_text,
         &analysis,
     ));
 
@@ -442,15 +453,14 @@ pub fn check_extraction(
 fn specification_diagnostics(
     mapper: &mut Mapper<'_>,
     text: &str,
-    format: Format,
+    document: &DocumentText,
     analysis: &glint_sema::Analysis<'_>,
 ) -> Vec<Diagnostic> {
-    let uses = specifications::notation(&analysis.graph, &analysis.drafts);
-    if uses.is_empty() {
+    if document.references.is_empty() {
         return Vec::new();
     }
-    let document = document_text(text, format);
-    if document.references.is_empty() {
+    let uses = specifications::notation(&analysis.graph, &analysis.drafts);
+    if uses.is_empty() {
         return Vec::new();
     }
     let citations = specifications::citations(text, &document.references);

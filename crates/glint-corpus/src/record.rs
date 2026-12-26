@@ -160,9 +160,14 @@ pub fn same_document(a: &str, b: &str) -> bool {
 
 /// `draft-ietf-lamps-foo` for `draft-ietf-lamps-foo-03`.
 pub fn draft_name(document: &str) -> Option<&str> {
+    split_draft(document).map(|(name, _)| name)
+}
+
+/// `draft-ietf-lamps-foo` and `03` for `draft-ietf-lamps-foo-03`.
+pub fn split_draft(document: &str) -> Option<(&str, &str)> {
     let (name, rev) = document.rsplit_once('-')?;
     (name.starts_with("draft-") && rev.len() == 2 && rev.bytes().all(|b| b.is_ascii_digit()))
-        .then_some(name)
+        .then_some((name, rev))
 }
 
 /// `RFC 5280` for the document id `rfc5280`; other ids are titles already.

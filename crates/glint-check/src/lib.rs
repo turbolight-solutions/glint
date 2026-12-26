@@ -2,6 +2,7 @@
 //! back to document coordinates.
 
 pub mod artifacts;
+mod cited_drafts;
 mod closure;
 mod closure_text;
 mod config;
