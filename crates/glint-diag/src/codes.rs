@@ -161,6 +161,12 @@ const CODES: &[CodeInfo] = &[
         basis: "13.10, 13.11",
     },
     CodeInfo {
+        code: "W105",
+        severity: Severity::Warning,
+        title: "The pin of an imported module matches no module in the corpus",
+        basis: "policy",
+    },
+    CodeInfo {
         code: "W106",
         severity: Severity::Warning,
         title: "IMPORTS gives no OID for a module that has a definitive OID",

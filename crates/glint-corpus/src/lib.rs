@@ -11,8 +11,8 @@ mod record;
 
 pub use artifacts::{ARTIFACTS_FILE, Artifact, ArtifactsData, BrokenArtifact, Confidence};
 pub use corpus::{
-    Corpus, CorpusProvider, EmptyCorpus, IanaVerdict, iana_conflict, iana_verdict, preferred,
-    unique_label,
+    Corpus, CorpusProvider, EmptyCorpus, IanaVerdict, iana_conflict, iana_verdict, pinned_record,
+    preferred, unique_label,
 };
 pub use data::{
     BodyRange, CORPUS_FILE, DOCUMENTS_FILE, DataError, DocumentBlock, DocumentEntry, DocumentText,

@@ -645,3 +645,30 @@ fn an_empty_document_is_refused() {
     assert!(stderr.contains("--document"), "{stderr}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_pin_that_matches_no_module_is_warned_about() {
+    let dir = scratch("unmatched-pin");
+    let corpus = corpus_file(&dir);
+    let run = |pin: &str, out: &str| {
+        let output = glint()
+            .args(["closure", "--module", "rfc1000#Base", "--pin", pin])
+            .arg("--corpus")
+            .arg(&corpus)
+            .arg("-o")
+            .arg(dir.join(out))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for (name, pin) in [("Base", "rfc9999"), ("Bose", "rfc1000")] {
+        let stderr = run(&format!("{name}={pin}"), name);
+        let warning = format!(
+            "glint: warning: the pin of `{name}` to `{pin}` matches no module in the corpus"
+        );
+        assert!(stderr.contains(&warning), "{stderr}");
+    }
+    let stderr = run("Base=rfc1000", "matched");
+    assert!(!stderr.contains("the pin of"), "{stderr}");
+}

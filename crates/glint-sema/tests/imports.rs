@@ -200,6 +200,67 @@ fn a_pin_can_name_the_oid_of_one_of_several_same_named_modules() {
     assert!(!has(&check_with(text, &corpus, &options), "E101"));
 }
 
+fn with_pin(name: &str, pin: &str) -> Options {
+    let mut options = Options::default();
+    options.pins.insert(name.to_owned(), pin.to_owned());
+    options
+}
+
+// W105
+#[test]
+fn a_pin_that_matches_no_module_is_reported_at_the_import() {
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS Name FROM Base { 1 3 6 1 4 1 99 1 };
+        T ::= SEQUENCE { n Name } END";
+    for pin in ["rfc9999", "1.2.3.4", "draft-ietf-lamps-foo-03"] {
+        let findings = without_notes(check_with(text, &base_corpus(), &with_pin("Base", pin)));
+        assert_eq!(codes(&findings), ["W105"], "{pin}");
+        let finding = &findings[0];
+        assert!(finding.message.contains(pin), "{}", finding.message);
+        assert_eq!(&text[std::ops::Range::from(finding.primary.range)], "Base");
+        assert!(
+            finding.notes.iter().any(|n| n.contains("rfc1000#Base")),
+            "{:?}",
+            finding.notes
+        );
+    }
+    assert!(
+        without_notes(check_with(
+            text,
+            &base_corpus(),
+            &with_pin("Base", "rfc1000")
+        ))
+        .is_empty()
+    );
+}
+
+#[test]
+fn an_unmatched_pin_of_an_unknown_module_is_reported_with_it() {
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS A FROM Nowhere; T ::= SEQUENCE { a A } END";
+    let findings = check_with(text, &base_corpus(), &with_pin("Nowhere", "rfc1000"));
+    assert_eq!(codes(&findings), ["W105", "W100"]);
+    assert!(findings[0].notes.is_empty(), "{:?}", findings[0].notes);
+}
+
+#[test]
+fn an_unmatched_pin_of_a_module_of_the_document_says_so() {
+    let text = "Base DEFINITIONS ::= BEGIN Name ::= INTEGER END
+        M DEFINITIONS ::= BEGIN IMPORTS Name FROM Base; T ::= SEQUENCE { n Name } END";
+    let findings = check_with(text, &base_corpus(), &with_pin("Base", "rfc9999"));
+    assert_eq!(codes(&findings), ["W105"]);
+    assert_eq!(
+        findings[0].notes,
+        ["the import resolved to a module of the documents being checked instead"]
+    );
+}
+
+#[test]
+fn an_unmatched_pin_of_a_module_that_is_not_imported_is_not_reported() {
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS Name FROM Base { 1 3 6 1 4 1 99 1 };
+        T ::= SEQUENCE { n Name } END";
+    let findings = check_with(text, &base_corpus(), &with_pin("Other", "rfc9999"));
+    assert!(without_notes(findings).is_empty());
+}
+
 // X.680 13.16 f
 #[test]
 fn with_successors_picks_the_greatest_incremented_oid() {

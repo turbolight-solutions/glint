@@ -9,7 +9,7 @@ use glint_check::{
     Closure, ClosureInput, ClosureOptions, Problem, REPORT_MISSING, Warning, closure,
     combined_file, written_sites,
 };
-use glint_corpus::{Corpus, CorpusProvider, Oid};
+use glint_corpus::{Corpus, CorpusProvider, Oid, pinned_record};
 
 use crate::common::{EXIT_ERRORS, EXIT_FAILURE, EXIT_OK, load_corpus};
 
@@ -169,6 +169,17 @@ pub(crate) fn parse_pins(pins: &[String]) -> Result<Vec<(String, String)>, Strin
         .collect()
 }
 
+/// Warns on standard error about each of the `--pin` options that chooses no module: it has no effect.
+pub(crate) fn warn_unmatched_pins(corpus: &Corpus, pins: &[(String, String)]) {
+    for (name, pin) in pins {
+        if pinned_record(corpus, name, pin).is_none() {
+            eprintln!(
+                "glint: warning: the pin of `{name}` to `{pin}` matches no module in the corpus"
+            );
+        }
+    }
+}
+
 pub fn run(args: &Args) -> ExitCode {
     let pins = match parse_pins(&args.pins) {
         Ok(pins) => pins,
@@ -184,6 +195,7 @@ pub fn run(args: &Args) -> ExitCode {
         Ok(corpus) => corpus,
         Err(message) => return failure(&message),
     };
+    warn_unmatched_pins(&corpus, &pins);
     let inputs = match gather(args, &corpus) {
         Ok(inputs) => inputs,
         Err(problems) => return incomplete(&problems),

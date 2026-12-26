@@ -169,6 +169,7 @@ Checks run per module after import resolution. Each code has a default severity,
 | `W102` | Module matched by name, but the IMPORTS OID differs from the corpus module's; the OID is definitive | 13.10, 13.11 | warning |
 | `I103` | Import resolved; names the RFC chosen when several candidates exist | policy | info |
 | `E104` | Same module named twice in IMPORTS (by name or OID), or a module importing itself | 13.16 e | error |
+| `W105` | The pin of an imported module matches no module in the corpus, so it has no effect | policy | warning |
 | `W106` | IMPORTS gives no OID for a module that has a definitive OID | 13.12 | warning |
 | `E107` | Value reference in an `AssignedIdentifier` does not meet 13.9's rules | 13.9 | error |
 | `E108` | `WITH SUCCESSORS`/`WITH DESCENDANTS` without an `AssignedIdentifier` | 13.16 f | error |
@@ -387,7 +388,7 @@ A draft whose source is XML is stored the same way, from the mirror's `draft-…
 1. **OID first.** When IMPORTS gives an `AssignedIdentifier`, it is definitive (13.11) and the module name may differ (13.10). Evaluate a value-reference identifier per 13.9 first. Look for the OID in the draft's own modules, then in the corpus.
 2. **Version selection (13.16 f).** `WITH SUCCESSORS` picks the module whose OID equals the import's with the last arc incremented zero or more times, greatest wins. `WITH DESCENDANTS` picks the module at or below the import's node with the largest OID, comparing arc by arc and preferring the longer OID on a tie.
 3. **Name only.** With no `AssignedIdentifier`, match by name in the draft, then in the corpus. If several corpus modules match, prefer one from the importer's own document, then not obsoleted, then the most recent document (RFCs are ordered by number; other bodies have no order and fall through), then the largest OID (editions of a module differ in the last arc, so the larger is the later one), and emit `I103` naming the choice. Emit `W106` when the chosen module has a definitive OID (13.12).
-4. **Pins.** Author pins in config (`[pins] PKIX1Explicit88 = "rfc5280"`) override 1–3. A pin is a document id (`rfc5280`, `X.509`) or the module's dotted OID (`ERS = "1.3.6.1.5.5.11.0.1.1"`), the latter picking one of several modules of the same name, including two in one document.
+4. **Pins.** Author pins in config (`[pins] PKIX1Explicit88 = "rfc5280"`) override 1–3. A pin is a document id (`rfc5280`, `X.509`) or the module's dotted OID (`ERS = "1.3.6.1.5.5.11.0.1.1"`), the latter picking one of several modules of the same name, including two in one document. A pin that matches no module has no effect, and is `W105` where the module is imported. `glint closure`, `glint ir` and `glint codegen`, which take pins only from `--pin`, warn on standard error about every pin that matches no module, imported or not.
 5. **Exports.**
    - An explicit `EXPORTS` list limits what can be imported.
    - An empty `Exports` or `EXPORTS ALL` exposes everything defined or imported, except symbols imported more than once (13.13–13.14).

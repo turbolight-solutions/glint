@@ -182,3 +182,38 @@ fn reports_an_unknown_type_or_module() {
         assert!(stderr.contains(message), "{stderr}");
     }
 }
+
+#[test]
+fn a_pin_that_matches_no_module_is_warned_about_on_stderr() {
+    let dir = scratch("unmatched-pin");
+    let corpus = corpus_file(&dir);
+    let top = dir.join("top.asn");
+    std::fs::write(&top, TOP).unwrap();
+    let run = |command: &[&str], pins: &[&str]| {
+        let mut glint = glint();
+        glint.args(command).arg(&top).arg("--corpus").arg(&corpus);
+        for pin in pins {
+            glint.args(["--pin", pin]);
+        }
+        let output = glint.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        (output.stdout, String::from_utf8(output.stderr).unwrap())
+    };
+    for command in [
+        &["ir", "Top", "Thing"][..],
+        &["codegen", "--backend", "rasn", "Top", "Thing"],
+    ] {
+        let (unpinned, _) = run(command, &[]);
+        // a wrong document, and a name that no module has
+        let (stdout, stderr) = run(command, &["Base=rfc9999", "Bose=rfc1000"]);
+        for (name, pin) in [("Base", "rfc9999"), ("Bose", "rfc1000")] {
+            let warning = format!(
+                "glint: warning: the pin of `{name}` to `{pin}` matches no module in the corpus"
+            );
+            assert!(stderr.contains(&warning), "{command:?}: {stderr}");
+        }
+        assert_eq!(stdout, unpinned, "{command:?}");
+        let (_, stderr) = run(command, &["Base=rfc1000"]);
+        assert!(!stderr.contains("the pin of"), "{command:?}: {stderr}");
+    }
+}

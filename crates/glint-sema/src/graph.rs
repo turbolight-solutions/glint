@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use glint_corpus::{CorpusProvider, ModuleRecord, Oid, preferred};
+use glint_corpus::{CorpusProvider, ModuleRecord, Oid, pinned_record, preferred};
 use glint_syntax::ast::{self};
 use glint_syntax::{Parse, ParseOptions, SyntaxError, SyntaxKind, SyntaxNode, parse_source_with};
 
@@ -439,7 +439,7 @@ impl<'c> ModuleGraph<'c> {
 
         if let Some(pin) = self.options.pins.get(&clause.module_name)
             && matches!(importer_origin, Origin::Draft)
-            && let Some(record) = self.pinned_record(&clause.module_name, pin)
+            && let Some(record) = pinned_record(self.corpus, &clause.module_name, pin)
         {
             let target = self.load_corpus_module(record);
             return ResolvedImport {
@@ -540,36 +540,6 @@ impl<'c> ModuleGraph<'c> {
                 ..ResolvedImport::unresolved()
             },
         }
-    }
-
-    /// `pin` is a document id (`rfcNNNN`, `X.509`) or the dotted OID of the module. A document that defines
-    /// several modules of the name needs the OID form to say which.
-    pub fn pinned_record(&self, name: &str, pin: &str) -> Option<usize> {
-        let by_name = self.corpus.by_name(name);
-        let matching: Vec<usize> = if let Ok(oid) = pin.parse::<Oid>() {
-            by_name
-                .iter()
-                .copied()
-                .filter(|&index| {
-                    self.corpus
-                        .modules()
-                        .get(index)
-                        .is_some_and(|m| m.oid.as_ref() == Some(&oid))
-                })
-                .collect()
-        } else {
-            by_name
-                .iter()
-                .copied()
-                .filter(|&index| {
-                    self.corpus
-                        .modules()
-                        .get(index)
-                        .is_some_and(|m| m.source.document.eq_ignore_ascii_case(pin))
-                })
-                .collect()
-        };
-        preferred(self.corpus, &matching)
     }
 
     fn find_exact_oid(&self, oid: &Oid) -> Option<Candidate> {
