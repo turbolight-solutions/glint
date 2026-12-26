@@ -19,7 +19,7 @@ mod snippet;
 pub mod typemodel;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub use eval::{
     Evaluator, OidEval, OidLabel, OidProblem, OidProblemKind, PlaceholderArc, placeholder_arc,
@@ -70,6 +70,11 @@ pub struct Options {
     pub oid_synonyms: bool,
     /// The document being checked, which is never evidence about itself in the label table.
     pub own_document: Option<String>,
+    /// The Internet-Drafts in the checked document's reference lists: the name without revision
+    /// (`draft-ietf-lamps-foo`), and the revision (`03`) where the reference gives one. `None` when the document has no
+    /// reference list, or is not a document. An import finding says when the corpus module is from another revision, or
+    /// from a draft that is not cited (I109, E101, W100).
+    pub cited_drafts: Option<BTreeMap<String, Option<String>>>,
     /// The corpus modules that analyses with a clone of these options have parsed already.
     pub parsed: ParsedCorpus,
 }
@@ -86,6 +91,7 @@ impl Default for Options {
             oid_labels: true,
             oid_synonyms: false,
             own_document: None,
+            cited_drafts: None,
             parsed: ParsedCorpus::default(),
         }
     }

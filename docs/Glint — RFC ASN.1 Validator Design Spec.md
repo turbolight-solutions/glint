@@ -411,6 +411,15 @@ RFC modules import modules that other standards bodies publish as standalone fil
 
 Any import that resolves to neither the draft nor the corpus falls back to an **opaque external module**: its imported symbols are accepted with unknown kind, checks that need their definitions are skipped, and `W100` is reported once per module.
 
+### Cited revisions of drafts
+
+The corpus has only the latest revision of each active draft. Two revisions often share a module name, and placeholder OIDs cannot tell them apart, so an import never selects a revision, and the one in the document's reference lists has no part in resolution. It is normal for a reference to be to an older revision, so that alone is not a finding. It is a note on a finding about the import:
+
+- `I109` and `E101` say when the document cites another revision of the draft than the corpus has, and when its reference lists do not have the draft at all (another draft may have replaced the cited one). A draft that imports from a module of its own is not expected to cite itself.
+- `W100` names the drafts that the document cites at another revision, with the modules they define now, since the module may have been renamed. If one of those has the imported name with another year, or with a year added or dropped (`RPKI-ASPA-2023`, `RPKI-ASPA-2026`), only it is named.
+
+A reference without a revision, as Markdown sources often have, counts as a citation of whatever revision the corpus has. A document without a reference list gets none of these notes. To check against the cited revision, name it in the same run (`glint check mine.xml --draft draft-ietf-lamps-foo-02`).
+
 ## Diagnostics
 
 One `Diagnostic` type feeds every renderer, so the CLI, API, SARIF and editor all show identical findings.

@@ -1,8 +1,11 @@
 //! Import checks: W100, E101, W102, I103, E104, W106, E107, I109, E116 (X.680 13.7-13.16).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
-use glint_corpus::{IanaVerdict, ModuleRecord, Oid, iana_conflict, iana_verdict};
+use glint_corpus::{
+    IanaVerdict, ModuleRecord, ModuleSource, Oid, iana_conflict, iana_verdict, same_document,
+    split_draft,
+};
 
 use super::Ctx;
 use crate::finding::{Finding, Loc};
@@ -58,7 +61,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
 
         let Some(target_id) = resolved.target else {
             if opaque_reported.insert(clause.module_name.as_str()) {
-                let finding = Finding::new(
+                let mut finding = Finding::new(
                     "W100",
                     format!(
                         "module `{}` is not in the draft, the RFC corpus or the ITU-T set; its symbols are treated as opaque",
@@ -66,6 +69,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                     ),
                     ctx.loc(clause.module_range),
                 );
+                finding.notes = moved_draft_notes(ctx, &clause.module_name);
                 ctx.report(finding);
             }
             continue;
@@ -83,6 +87,8 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                 .map(|r| (record, r)),
             Origin::Draft | Origin::Builtin => None,
         };
+        let revision_note =
+            record.and_then(|(_, r)| citation_note(ctx, &clause.module_name, &r.source));
 
         // X.680 13.10, 13.11
         if resolved.oid_mismatch
@@ -142,7 +148,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                 ctx.report(finding);
             }
             if rec.source.is_draft() {
-                let finding = Finding::new(
+                let mut finding = Finding::new(
                     "I109",
                     format!(
                         "`{}` resolved to the Internet-Draft {} ({}), which may still change",
@@ -153,6 +159,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                     ctx.loc(clause.module_range),
                 )
                 .with_help("pin it in glint.toml once the module is published, or import the RFC");
+                finding.notes.extend(revision_note.clone());
                 ctx.report(finding);
             }
         }
@@ -162,7 +169,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
             match ctx.graph.find_in_module(target_id, &symbol.name, 16) {
                 Found::Symbol { .. } => {
                     if !exported(target, &symbol.name) {
-                        let finding = Finding::new(
+                        let mut finding = Finding::new(
                             "E101",
                             format!(
                                 "`{}` is not exported by `{}`",
@@ -170,6 +177,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                             ),
                             ctx.loc(symbol.range),
                         );
+                        finding.notes.extend(revision_note.clone());
                         ctx.report(finding);
                     }
                 }
@@ -200,12 +208,94 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                             rec.label()
                         ));
                     }
+                    finding.notes.extend(revision_note.clone());
                     ctx.report(finding);
                 }
                 Found::Opaque => {}
             }
         }
     }
+}
+
+/// For an import of `module_name` that resolved to a module of the draft `source`: that the document cites another
+/// revision of the draft, or does not cite it at all. `None` for a module of a published document, or when the document
+/// has no reference list.
+fn citation_note(
+    ctx: &Ctx<'_, '_, '_>,
+    module_name: &str,
+    source: &ModuleSource,
+) -> Option<String> {
+    let options = ctx.graph.options();
+    let cited_drafts = options.cited_drafts.as_ref()?;
+    let (name, revision) = split_draft(&source.document)?;
+    match cited_drafts.get(name) {
+        Some(Some(cited)) if cited != revision => Some(other_revision(name, cited, revision)),
+        Some(_) => None,
+        None => {
+            let own = options.own_document.as_deref();
+            let cites_itself = own.is_some_and(|own| same_document(own, &source.document));
+            (!cites_itself).then(|| {
+                format!(
+                    "`{module_name}` was resolved to `{}`, which the document does not cite",
+                    source.document
+                )
+            })
+        }
+    }
+}
+
+/// For an import of `module_name`, which is not known: the drafts that the document cites at another revision than the
+/// corpus has, with the modules they define now, since the module may have been renamed. When some of those modules have
+/// the imported name with another year, or with a year added or dropped (`RPKI-ASPA-2023` and `RPKI-ASPA-2026`), only
+/// they are named. Modules that this one already imports are left out: they are not the new name of another.
+fn moved_draft_notes(ctx: &Ctx<'_, '_, '_>, module_name: &str) -> Vec<String> {
+    let Some(cited_drafts) = &ctx.graph.options().cited_drafts else {
+        return Vec::new();
+    };
+    let imported: HashSet<usize> = ctx
+        .loaded
+        .imports
+        .iter()
+        .filter_map(|import| match ctx.graph.module(import.target?)?.origin {
+            Origin::Corpus { record } => Some(record),
+            Origin::Draft | Origin::Builtin => None,
+        })
+        .collect();
+    let mut moved: Vec<(String, &str)> = Vec::new();
+    for (index, module) in ctx.graph.corpus().modules().iter().enumerate() {
+        if let Some((name, revision)) = split_draft(&module.source.document)
+            && let Some(Some(cited)) = cited_drafts.get(name)
+            && cited != revision
+            && module.resolvable_by_name()
+            && !imported.contains(&index)
+        {
+            moved.push((other_revision(name, cited, revision), &module.name));
+        }
+    }
+    let same_apart_from_year = |name: &str| without_year(name) == without_year(module_name);
+    if moved.iter().any(|(_, name)| same_apart_from_year(name)) {
+        moved.retain(|(_, name)| same_apart_from_year(name));
+    }
+    let mut by_draft: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (note, name) in moved {
+        by_draft.entry(note).or_default().push(format!("`{name}`"));
+    }
+    by_draft
+        .into_iter()
+        .map(|(note, modules)| format!("{note}, which defines {}", modules.join(" and ")))
+        .collect()
+}
+
+/// `RPKI-ASPA` for `RPKI-ASPA-2026`.
+fn without_year(module_name: &str) -> &str {
+    match module_name.rsplit_once('-') {
+        Some((stem, year)) if year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()) => stem,
+        _ => module_name,
+    }
+}
+
+fn other_revision(name: &str, cited: &str, revision: &str) -> String {
+    format!("the document cites `{name}-{cited}`; the corpus has `-{revision}`")
 }
 
 fn exported(target: &crate::graph::LoadedModule, name: &str) -> bool {

@@ -184,9 +184,13 @@ END
 
 Check the module name. If the module is a draft that is not published yet, put its text in the same document.
 
+The corpus has only the latest revision of each active draft. When the document cites another revision of a draft, a note says which one the corpus has and which modules it defines: the imported module may have been renamed since the cited revision. Update the import and the reference, or check against the cited revision by naming it in the same run: `glint check mine.xml --draft draft-ietf-lamps-foo-02`.
+
 ## E101
 
 An imported symbol is not defined in the target module, or the target module does not export it (X.680 13.13, 13.14, 13.16 a–b).
+
+When the target is a module of an Internet-Draft, the definition may have been in an earlier revision, or in a draft that this one replaced: a note says when the document cites another revision than the corpus has, or does not cite the draft at all (see `I109`).
 
 ```asn1 bad
 A DEFINITIONS ::= BEGIN
@@ -588,6 +592,8 @@ END
 ## I109
 
 An import resolved to a module of an active Internet-Draft. The corpus has the latest revision of every active draft, so a draft can import a module that is not published yet; the note is there because that module may still change. Import resolution by name prefers a current RFC (or a module of another standards body), then an active draft, the most recent first, then an obsoleted RFC; a draft module with syntax errors is never chosen by name.
+
+The revision that the document's reference list gives has no part in the choice. A note says when it is not the one in the corpus, or when the document does not cite the draft at all, as when another draft has replaced the cited one. To check against the cited revision, name it in the same run: `glint check mine.xml --draft draft-ietf-lamps-foo-02`.
 
 ```asn1 untested
 M DEFINITIONS ::= BEGIN

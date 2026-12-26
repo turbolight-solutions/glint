@@ -374,3 +374,212 @@ fn a_draft_module_with_syntax_errors_is_not_chosen_by_name() {
             .any(|f| f.code == "I109" && f.message.contains("draft-a-v-02"))
     );
 }
+
+/// A corpus with the module `V` of `draft-a-v-05`, which defines `New`, and `Other` of `draft-b-other-02`.
+fn drafts_corpus() -> glint_corpus::Corpus {
+    use glint_corpus::{Corpus, CorpusData, ModuleSource, SourceKind};
+    let mut modules = corpus(&[
+        Rec {
+            name: "V",
+            oid: None,
+            rfc: 1,
+            text: "V DEFINITIONS ::= BEGIN New ::= INTEGER END",
+        },
+        Rec {
+            name: "Other",
+            oid: None,
+            rfc: 1,
+            text: "Other DEFINITIONS ::= BEGIN Thing ::= INTEGER END",
+        },
+    ])
+    .into_data()
+    .modules;
+    modules[0].source =
+        ModuleSource::draft("draft-a-v-05", "2026-10-01", None, SourceKind::Extracted);
+    modules[1].source = ModuleSource::draft(
+        "draft-b-other-02",
+        "2026-10-01",
+        None,
+        SourceKind::Extracted,
+    );
+    Corpus::from_data(CorpusData {
+        modules,
+        ..CorpusData::default()
+    })
+}
+
+fn citing(drafts: &[(&str, Option<&str>)]) -> Options {
+    Options {
+        cited_drafts: Some(
+            drafts
+                .iter()
+                .map(|(name, revision)| ((*name).to_owned(), revision.map(str::to_owned)))
+                .collect(),
+        ),
+        ..Options::default()
+    }
+}
+
+fn notes_of<'f>(findings: &'f [glint_sema::Finding], code: &str) -> &'f [String] {
+    &findings.iter().find(|f| f.code == code).unwrap().notes
+}
+
+// policy: the revision of a draft that the document cites
+#[test]
+fn an_import_from_another_revision_than_the_cited_one_says_so() {
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS New, Gone FROM V;
+        T ::= SEQUENCE { n New, g Gone } END";
+    let findings = check_with(
+        text,
+        &drafts_corpus(),
+        &citing(&[("draft-a-v", Some("03"))]),
+    );
+    let note = "the document cites `draft-a-v-03`; the corpus has `-05`";
+    assert_eq!(notes_of(&findings, "I109"), [note]);
+    assert_eq!(notes_of(&findings, "E101"), [note]);
+}
+
+#[test]
+fn a_citation_of_the_corpus_revision_or_of_none_adds_no_note() {
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS New, Gone FROM V;
+        T ::= SEQUENCE { n New, g Gone } END";
+    let no_reference_list = Options::default();
+    for options in [
+        citing(&[("draft-a-v", Some("05"))]),
+        citing(&[("draft-a-v", None)]),
+        no_reference_list,
+    ] {
+        let findings = check_with(text, &drafts_corpus(), &options);
+        assert!(notes_of(&findings, "I109").is_empty());
+        assert!(notes_of(&findings, "E101").is_empty());
+    }
+}
+
+#[test]
+fn an_import_from_a_draft_that_is_not_cited_says_so() {
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS New, Gone FROM V;
+        T ::= SEQUENCE { n New, g Gone } END";
+    let mut options = citing(&[("draft-z-v", Some("03"))]);
+    let findings = check_with(text, &drafts_corpus(), &options);
+    let note = "`V` was resolved to `draft-a-v-05`, which the document does not cite";
+    assert_eq!(notes_of(&findings, "I109"), [note]);
+    assert_eq!(notes_of(&findings, "E101"), [note]);
+
+    // a draft does not cite itself
+    options.own_document = Some("draft-a-v-06".to_owned());
+    let findings = check_with(text, &drafts_corpus(), &options);
+    assert!(notes_of(&findings, "I109").is_empty());
+}
+
+#[test]
+fn an_unknown_module_names_the_modules_of_the_drafts_cited_at_another_revision() {
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS Old FROM V-2023 Thing FROM Other;
+        T ::= SEQUENCE { o Old, t Thing } END";
+    let findings = check_with(
+        text,
+        &drafts_corpus(),
+        &citing(&[
+            ("draft-a-v", Some("03")),
+            // its module is imported already
+            ("draft-b-other", Some("01")),
+            // not in the corpus
+            ("draft-c-gone", Some("01")),
+        ]),
+    );
+    assert_eq!(
+        notes_of(&findings, "W100"),
+        ["the document cites `draft-a-v-03`; the corpus has `-05`, which defines `V`"]
+    );
+
+    let current = citing(&[("draft-a-v", Some("05"))]);
+    let findings = check_with(text, &drafts_corpus(), &current);
+    assert!(notes_of(&findings, "W100").is_empty());
+}
+
+#[test]
+fn an_unknown_module_names_only_the_module_with_another_year_when_there_is_one() {
+    use glint_corpus::{Corpus, CorpusData};
+    let mut modules = drafts_corpus().into_data().modules;
+    modules[1].name = "Thing-2026".to_owned();
+    let corpus = Corpus::from_data(CorpusData {
+        modules,
+        ..CorpusData::default()
+    });
+    let options = citing(&[("draft-a-v", Some("03")), ("draft-b-other", Some("01"))]);
+    let notes = |module: &str| {
+        let text = format!(
+            "M DEFINITIONS ::= BEGIN IMPORTS X FROM {module}; T ::= SEQUENCE {{ x X }} END"
+        );
+        notes_of(&check_with(&text, &corpus, &options), "W100").to_vec()
+    };
+    let renamed =
+        "the document cites `draft-b-other-01`; the corpus has `-02`, which defines `Thing-2026`";
+    assert_eq!(notes("Thing-2023"), [renamed]);
+    assert_eq!(
+        notes("Unrelated-2023"),
+        [
+            "the document cites `draft-a-v-03`; the corpus has `-05`, which defines `V`",
+            renamed,
+        ]
+    );
+}
+
+#[test]
+fn an_unknown_module_gets_no_note_without_a_reference_list_or_for_an_unparseable_draft_module() {
+    use glint_corpus::{Corpus, CorpusData, ParseStatus};
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS Old FROM V-2023; T ::= SEQUENCE { o Old } END";
+    let no_reference_list = check_with(text, &drafts_corpus(), &Options::default());
+    assert!(notes_of(&no_reference_list, "W100").is_empty());
+
+    let mut modules = drafts_corpus().into_data().modules;
+    modules[0].parse_status = ParseStatus::Unparseable;
+    let corpus = Corpus::from_data(CorpusData {
+        modules,
+        ..CorpusData::default()
+    });
+    let findings = check_with(text, &corpus, &citing(&[("draft-a-v", Some("03"))]));
+    assert!(notes_of(&findings, "W100").is_empty());
+}
+
+#[test]
+fn an_unknown_module_names_all_the_modules_of_a_draft_or_the_one_that_dropped_the_year() {
+    use glint_corpus::{Corpus, CorpusData};
+    let mut modules = drafts_corpus().into_data().modules;
+    modules[1].source = modules[0].source.clone();
+    let corpus = Corpus::from_data(CorpusData {
+        modules,
+        ..CorpusData::default()
+    });
+    let cited = "the document cites `draft-a-v-03`; the corpus has `-05`, which defines";
+    for (module, defines) in [("Unrelated", "`V` and `Other`"), ("V-2023", "`V`")] {
+        let text = format!(
+            "M DEFINITIONS ::= BEGIN IMPORTS X FROM {module}; T ::= SEQUENCE {{ x X }} END"
+        );
+        let findings = check_with(&text, &corpus, &citing(&[("draft-a-v", Some("03"))]));
+        assert_eq!(notes_of(&findings, "W100"), [format!("{cited} {defines}")]);
+    }
+}
+
+#[test]
+fn a_symbol_that_a_draft_module_does_not_export_gets_the_note_too() {
+    use glint_corpus::{Corpus, CorpusData};
+    let mut modules = drafts_corpus().into_data().modules;
+    modules[0].text =
+        "V DEFINITIONS ::= BEGIN EXPORTS Shown; Shown ::= INTEGER New ::= INTEGER END".to_owned();
+    let corpus = Corpus::from_data(CorpusData {
+        modules,
+        ..CorpusData::default()
+    });
+    let text = "M DEFINITIONS ::= BEGIN IMPORTS New FROM V; T ::= SEQUENCE { n New } END";
+    let findings = check_with(text, &corpus, &citing(&[("draft-a-v", Some("03"))]));
+    let finding = findings.iter().find(|f| f.code == "E101").unwrap();
+    assert!(
+        finding.message.contains("not exported"),
+        "{}",
+        finding.message
+    );
+    assert_eq!(
+        finding.notes,
+        ["the document cites `draft-a-v-03`; the corpus has `-05`"]
+    );
+}
