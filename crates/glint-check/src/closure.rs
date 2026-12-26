@@ -28,7 +28,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
-use glint_corpus::{CorpusProvider, Oid, unique_label};
+use glint_corpus::{CorpusProvider, Oid, pinned_record, unique_label};
 use glint_sema::{
     AssignedId, Evaluator, Matched, ModuleGraph, ModuleId, Options, Origin, PlaceholderArc,
     placeholder_arc,
@@ -431,7 +431,7 @@ pub fn closure(
     // A pin decides which copy the whole set uses, not only the inputs.
     let pinned = pins
         .iter()
-        .filter_map(|(name, pin)| graph.pinned_record(name, pin))
+        .filter_map(|(name, pin)| pinned_record(corpus, name, pin))
         .collect();
     graph.use_copies(copies(corpus, pinned, &records));
     graph.resolve_all();

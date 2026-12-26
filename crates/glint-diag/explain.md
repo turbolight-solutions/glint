@@ -240,6 +240,23 @@ M DEFINITIONS ::= BEGIN
 END
 ```
 
+## W105
+
+`glint.toml` (`[pins]`) or `--pin` pins a module that the document imports, and the corpus has no module of that name in the pinned document or with the pinned object identifier. The pin has no effect: the import is resolved as if it were not there. When that finds a module, the note says which.
+
+Check the document id or the identifier for a typing error. A pin to a revision of an Internet-Draft stops matching when the next revision is published, since the corpus has only the latest one. To check against an older revision, remove the pin and name the revision in the same run instead: `glint check mine.xml --draft draft-ietf-lamps-foo-02`.
+
+A pin of a module that the document does not import is not reported, since one `glint.toml` may serve several documents.
+
+Here `[pins]` has `PKIX1Explicit88 = "rfc5820"`, a typing error for `rfc5280`:
+
+```asn1 untested
+M DEFINITIONS ::= BEGIN
+  IMPORTS Name FROM PKIX1Explicit88;
+  T ::= SEQUENCE { n Name }
+END
+```
+
 ## W106
 
 `IMPORTS` gives no object identifier for a module that has a definitive one (X.680 13.12). Names alone are ambiguous across revisions of a module.

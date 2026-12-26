@@ -8,7 +8,7 @@ use glint_corpus::{Corpus, CorpusProvider, EmptyCorpus};
 use glint_sema::{DraftSource, Options, analyze};
 use glint_syntax::{ParseOptions, parse_source_with};
 
-use crate::closure_cmd::{corpus_module, parse_pins};
+use crate::closure_cmd::{corpus_module, parse_pins, warn_unmatched_pins};
 use crate::common::{EXIT_FAILURE, EXIT_OK, display_name, load_corpus, read_input};
 
 #[derive(ClapArgs)]
@@ -75,7 +75,7 @@ pub(crate) fn lower_root(
 ) -> Result<(glint_ir::IrSet, Option<String>), String> {
     let pins = parse_pins(source.pins)?;
     let mut options = Options {
-        pins: pins.into_iter().collect::<HashMap<_, _>>(),
+        pins: pins.iter().cloned().collect::<HashMap<_, _>>(),
         oid_collisions: false,
         oid_labels: false,
         policy_checks: false,
@@ -91,6 +91,9 @@ pub(crate) fn lower_root(
         }
         Err(message) => return Err(message),
     };
+    if let Some(corpus) = &corpus {
+        warn_unmatched_pins(corpus, &pins);
+    }
     let mut texts = Vec::new();
     let mut parse_options = ParseOptions::default();
     let module_name = if source.files.is_empty() {

@@ -1,16 +1,16 @@
-//! Import checks: W100, E101, W102, I103, E104, W106, E107, I109, E116 (X.680 13.7-13.16).
+//! Import checks: W100, E101, W102, I103, E104, W105, W106, E107, I109, E116 (X.680 13.7-13.16).
 
 use std::collections::{BTreeMap, HashSet};
 
 use glint_corpus::{
-    IanaVerdict, ModuleRecord, ModuleSource, Oid, iana_conflict, iana_verdict, same_document,
-    split_draft,
+    IanaVerdict, ModuleRecord, ModuleSource, Oid, iana_conflict, iana_verdict, pinned_record,
+    same_document, split_draft, unique_label,
 };
 
 use super::Ctx;
 use crate::finding::{Finding, Loc};
 use crate::graph::{Found, Matched, ModuleGraph, ModuleId, Origin};
-use crate::model::{AssignedId, ExportsModel, SymbolKind};
+use crate::model::{AssignedId, ExportsModel, ImportClause, SymbolKind};
 
 pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
     let loaded = ctx.loaded;
@@ -41,6 +41,10 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
             if resolved.matched == Matched::SelfImport {
                 continue;
             }
+        }
+
+        if !duplicate_name && let Some(finding) = unmatched_pin(ctx, clause, resolved.target) {
+            ctx.report(finding);
         }
 
         // X.680 13.9
@@ -298,6 +302,44 @@ fn other_revision(name: &str, cited: &str, revision: &str) -> String {
     format!("the document cites `{name}-{cited}`; the corpus has `-{revision}`")
 }
 
+/// `W105`: the import's module has a pin that no corpus module matches, so the import was resolved to `target` as if
+/// there were none. Pins apply to the imports of the checked documents only.
+fn unmatched_pin(
+    ctx: &Ctx<'_, '_, '_>,
+    clause: &ImportClause,
+    target: Option<ModuleId>,
+) -> Option<Finding> {
+    let name = &clause.module_name;
+    let pin = ctx.graph.options().pins.get(name)?;
+    if !ctx.loaded.is_draft() || pinned_record(ctx.graph.corpus(), name, pin).is_some() {
+        return None;
+    }
+    let finding = Finding::new(
+        "W105",
+        format!("the pin of `{name}` to `{pin}` matches no module in the corpus"),
+        ctx.loc(clause.module_range),
+    );
+    let Some(target) = target.and_then(|id| ctx.graph.module(id)) else {
+        return Some(finding);
+    };
+    let used = match target.origin {
+        Origin::Corpus { record } => {
+            let corpus = ctx.graph.corpus();
+            corpus
+                .modules()
+                .get(record)
+                .map(|module| format!("`{}`", unique_label(corpus, module)))
+        }
+        Origin::Draft | Origin::Builtin => {
+            Some("a module of the documents being checked".to_owned())
+        }
+    };
+    Some(match used {
+        Some(used) => finding.with_note(format!("the import resolved to {used} instead")),
+        None => finding,
+    })
+}
+
 fn exported(target: &crate::graph::LoadedModule, name: &str) -> bool {
     match &target.model.exports {
         ExportsModel::Absent | ExportsModel::All => true,
@@ -349,7 +391,7 @@ fn satisfies_13_9(
     })
 }
 
-fn clause_uses_no_references(ctx: &Ctx<'_, '_, '_>, clause: &crate::model::ImportClause) -> bool {
+fn clause_uses_no_references(ctx: &Ctx<'_, '_, '_>, clause: &ImportClause) -> bool {
     match &clause.assigned {
         None => true,
         Some((AssignedId::Defined { .. }, _)) => false,

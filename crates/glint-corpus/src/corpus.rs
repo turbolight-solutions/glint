@@ -157,6 +157,23 @@ pub fn preferred(corpus: &dyn CorpusProvider, candidates: &[usize]) -> Option<us
         .map(|(index, _)| index)
 }
 
+/// The module that a pin of `name` to `pin` chooses. `pin` is a document id (`rfcNNNN`, `X.509`) or the dotted OID of the
+/// module. A document that defines several modules of the name needs the OID form to say which.
+pub fn pinned_record(corpus: &dyn CorpusProvider, name: &str, pin: &str) -> Option<usize> {
+    let oid = pin.parse::<Oid>().ok();
+    let matches = |module: &ModuleRecord| match &oid {
+        Some(oid) => module.oid.as_ref() == Some(oid),
+        None => module.source.document.eq_ignore_ascii_case(pin),
+    };
+    let matching: Vec<usize> = corpus
+        .by_name(name)
+        .iter()
+        .copied()
+        .filter(|&index| corpus.modules().get(index).is_some_and(matches))
+        .collect();
+    preferred(corpus, &matching)
+}
+
 /// [`ModuleRecord::label`], plus `@<oid>` when the source has another module of the same name (RFC 4998 has
 /// two `ERS`), so that the label names exactly one module.
 pub fn unique_label(corpus: &dyn CorpusProvider, record: &ModuleRecord) -> String {
