@@ -7,7 +7,8 @@
 #
 # A `[[module]]` is one downloadable module. `document` is the specification it is published in (`X.509`) and
 # `edition` its edition, as the body dates it: ITU-T's approval date as `MM/YYYY`, followed by any corrigendum or
-# amendment the file includes (`07/1994, Cor. 1 07/1995`); ISO's year of publication. The module's `oid` is its
+# amendment the file includes (`07/1994, Cor. 1 07/1995`); ISO's year of publication; RSA Laboratories' version
+# (`v1.1`). The module's `oid` is its
 # definitive identifier and identifies the entry: editions of a specification reuse the module name and change the
 # OID, so list each edition you want as its own entry. A module whose header gives no OID (X.680 13.1 allows that)
 # is listed without `oid` and identified by `document` and `name`; only imports that give no OID take it.
@@ -31,6 +32,10 @@ notice = "Modules from ITU-T Recommendations are the property of ITU-T and are i
 [[body]]
 id = "iso"
 notice = "Modules from ISO and ISO/IEC International Standards are the property of ISO and IEC and are included with credit to ISO and IEC, with the copyright notices they are published with."
+
+[[body]]
+id = "rsa"
+notice = "Modules from RSA Laboratories are from the \"RSA Security Inc. Public-Key Cryptography Standards (PKCS)\" and are included with credit to RSA Laboratories."
 
 [[module]]
 body = "itu-t"
@@ -749,3 +754,27 @@ edition = "1991"
 name = "DOR-definition"
 oid = "2.4.0"
 url = "https://www.itu.int/wftp3/Public/t/fl/iso/10031-2/1991/DOR-definition.asn"
+
+# RSA Laboratories published these on ftp.rsa.com, which is gone. The URLs give the files from the Internet
+# Archive's copy of that server of 17 May 2014 (https://archive.org/details/ftp.rsa.com). A document is named
+# without the `#` of `PKCS #7`, which separates a document from a module (`PKCS 7#PKCS-7`).
+
+# `pkcs-7.asn` gives no version: it is the module the bulletin for version 1.6 (13 May 1997) announces, with the
+# syntax of versions 1.5 and 1.6.
+[[module]]
+body = "rsa"
+document = "PKCS 7"
+edition = "v1.6"
+name = "PKCS-7"
+oid = "1.2.840.113549.1.7.0.1"
+url = "https://archive.org/download/ftp.rsa.com/2014.05.ftp.rsa.com.tar/ftp.rsa.com%2Fpub%2Fpkcs%2Fpkcs-7%2Fpkcs-7.asn"
+sha256 = "5758be540c9c61909d7344c59389290f9696415edb720f8486bd7c178809cc6e"
+
+[[module]]
+body = "rsa"
+document = "PKCS 15"
+edition = "v1.1"
+name = "PKCS-15"
+oid = "1.2.840.113549.1.15.1.1"
+url = "https://archive.org/download/ftp.rsa.com/2014.05.ftp.rsa.com.tar/ftp.rsa.com%2Fpub%2Fpkcs%2Fpkcs-15%2Fpkcs-15v1_1.asn"
+sha256 = "4850c55c362f460b28200c96674e84d9b3b0cc565f31dc150f9bde0caf567758"
