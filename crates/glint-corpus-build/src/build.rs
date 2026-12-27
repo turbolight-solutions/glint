@@ -471,7 +471,7 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("{DOCUMENTS_FILE}: {e}"))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
