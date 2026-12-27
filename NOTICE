@@ -18,6 +18,11 @@ The corpus data that the Glint site publishes, and that `glint corpus update` do
     and IEC and are included with credit to ISO and IEC. Each record keeps its standard's number and the
     URL it was taken from.
 
+  * ASN.1 modules from RSA Laboratories (PKCS #7 and PKCS #15), which are from the "RSA Security Inc.
+    Public-Key Cryptography Standards (PKCS)" and are included with credit to RSA Laboratories. They come
+    from the Internet Archive's copy of RSA's FTP server. Each record keeps its PKCS number and the URL it
+    was taken from.
+
 Standalone modules are bundled as published, comments included, so each keeps the copyright notice and
 disclaimer it carries (for an ISO/IEC module, "Copyright (c) ISO/IEC <year>. This version of this ASN.1 module
 is part of ISO/IEC <standard>; see the ISO|IEC text itself for full legal notices.").
