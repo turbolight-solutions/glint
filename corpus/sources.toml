@@ -15,6 +15,9 @@
 # whose identifier is that `oid` (without `oid`: a module of that name with no OID) fails the build, as does one
 # that fails.
 #
+# `sha256` is the SHA-256 of the file at `url`, as 64 lowercase hexadecimal digits. Give it when someone other than
+# the publisher keeps the file (an archive of a site that is gone): a download with another digest fails the build.
+#
 # `include` says when the module is bundled:
 #   "when-imported" (default)  only when some corpus module imports it and nothing in the corpus satisfies the
 #                              import. An import that gives an OID takes the entry with that OID; an import

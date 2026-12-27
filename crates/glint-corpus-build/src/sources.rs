@@ -8,6 +8,9 @@ use std::time::Duration;
 use glint_corpus::{BODY_RFC, ModuleSource, Oid, SourceKind};
 use reqwest::blocking::Client;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::build::hex;
 
 /// When a module is bundled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -37,6 +40,9 @@ pub struct Entry {
     pub name: String,
     pub oid: Option<Oid>,
     pub url: String,
+    /// The SHA-256 of the file at `url`, as 64 lowercase hexadecimal digits, for an entry that lists it: a file
+    /// that someone other than its publisher keeps, where nothing else says the bytes are the published ones.
+    pub sha256: Option<String>,
     #[serde(default)]
     pub include: Include,
 }
@@ -69,6 +75,18 @@ pub fn read_manifest(path: &Path) -> Result<Manifest, String> {
                 path.display(),
                 entry.name,
                 entry.body
+            ));
+        }
+        if let Some(sha256) = &entry.sha256
+            && !(sha256.len() == 64
+                && sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        {
+            return Err(format!(
+                "{}: `sha256` of {} is not 64 lowercase hexadecimal digits",
+                path.display(),
+                entry.name
             ));
         }
         match &entry.oid {
@@ -179,9 +197,9 @@ pub struct Fetched {
 
 /// Fetches (or reads from `cache`) each of `entries`. A file is used, and cached, only when it is the module the
 /// entry lists: a module whose definitive identifier is the entry's OID (13.8; the module of the entry's name if the
-/// file has several). Anything else (an HTML page,
-/// an error page served with status 200, another edition) is a problem naming the URL, and a cached file that is
-/// not the module is downloaded again.
+/// file has several), in a file with the entry's `sha256` when it lists one. Anything else (an HTML page,
+/// an error page served with status 200, another edition, other bytes) is a problem naming the URL, and a cached
+/// file that is not the module is downloaded again.
 pub fn fetch(entries: &[&Entry], cache: &Path) -> (Vec<Fetched>, Vec<String>) {
     let mut out = Vec::new();
     let mut problems = Vec::new();
@@ -199,6 +217,7 @@ pub fn fetch(entries: &[&Entry], cache: &Path) -> (Vec<Fetched>, Vec<String>) {
         let file = cache.join(cache_name(entry));
         let cached = std::fs::read(&file)
             .ok()
+            .filter(|bytes| not_the_listed_bytes(bytes, entry).is_none())
             .map(|bytes| decode(&bytes))
             .filter(|text| not_the_module(text, entry).is_none());
         let text = match cached {
@@ -279,9 +298,18 @@ fn not_the_module(text: &str, entry: &Entry) -> Option<String> {
     }
 }
 
+/// Why `bytes` are not the file `entry` lists a `sha256` for, or `None` when they are or it lists none.
+fn not_the_listed_bytes(bytes: &[u8], entry: &Entry) -> Option<String> {
+    let listed = entry.sha256.as_deref()?;
+    let found = hex(&Sha256::digest(bytes));
+    (found != listed).then(|| format!("the file's SHA-256 is {found}, not the listed {listed}"))
+}
+
 /// The pauses before the second and third tries of a download that the server answered with an error status or
 /// with something other than the module. ITU-T's site has answered a whole run from a CI runner with an HTML page in
-/// place of every module; a later try may get the file. A request that gets no answer at all is not tried again.
+/// place of every module; a later try may get the file. A request that gets no answer at all is not tried again,
+/// and neither is one that gives the module in a file with another digest than the entry lists: the next answer
+/// would be the same file.
 const RETRY_PAUSES: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 
 /// The client for the downloads: it names itself, since some sites turn away requests without a User-Agent.
@@ -293,32 +321,38 @@ fn client() -> Result<Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Why a download did not give the module: no answer from the server, or an answer that was not the module.
+/// Why a download did not give the module: no answer from the server, an answer that was not the module, or the
+/// module in a file that does not have the `sha256` its entry lists.
 enum Failure {
     NoAnswer(String),
     Answer(String),
+    OtherBytes(String),
 }
 
 /// The bytes and text of the module `entry` lists, downloaded from its URL. An answer that is an error status or
-/// not the module is tried again after each of [`RETRY_PAUSES`]; the problem is that of the last try.
+/// not the module is tried again after each of [`RETRY_PAUSES`]; the problem is that of the last try. The module
+/// in a file with another digest than the entry lists is a problem at once.
 fn download_module(client: &Client, entry: &Entry) -> Result<(Vec<u8>, String), String> {
     let mut pauses = RETRY_PAUSES.iter();
     loop {
         let attempt = download(client, &entry.url).and_then(|(bytes, content_type)| {
             let text = decode(&bytes);
-            match not_the_module(&text, entry) {
-                None => Ok((bytes, text)),
-                Some(why) => Err(Failure::Answer(match page_title(&text) {
+            if let Some(why) = not_the_module(&text, entry) {
+                return Err(Failure::Answer(match page_title(&text) {
                     Some(title) => {
                         format!("{why} (content type {content_type}, page title {title:?})")
                     }
                     None => format!("{why} (content type {content_type})"),
-                })),
+                }));
+            }
+            match not_the_listed_bytes(&bytes, entry) {
+                None => Ok((bytes, text)),
+                Some(why) => Err(Failure::OtherBytes(why)),
             }
         });
         match attempt {
             Ok(module) => return Ok(module),
-            Err(Failure::NoAnswer(why)) => return Err(why),
+            Err(Failure::NoAnswer(why) | Failure::OtherBytes(why)) => return Err(why),
             Err(Failure::Answer(why)) => match pauses.next() {
                 Some(pause) => std::thread::sleep(*pause),
                 None => return Err(why),
@@ -422,6 +456,7 @@ mod tests {
             body: "itu-t".to_owned(),
             document: "X.509".to_owned(),
             edition: Some(edition.to_owned()),
+            sha256: None,
             include: Include::WhenImported,
         }
     }
@@ -474,6 +509,27 @@ mod tests {
             not_the_module("Standalone DEFINITIONS ::= BEGIN END", &entry).as_deref(),
             Some("module Standalone has no identifier; list it without `oid`")
         );
+    }
+
+    #[test]
+    fn an_entry_with_a_sha256_is_only_the_bytes_with_that_digest() {
+        let published = b"Standalone { 1 2 3 4 } DEFINITIONS ::= BEGIN END";
+        let changed = b"Standalone { 1 2 3 4 } DEFINITIONS ::= BEGIN Added ::= NULL END";
+        let listed = Entry {
+            sha256: Some(hex(&Sha256::digest(published))),
+            ..entry("Standalone", "1.2.3.4", "2012")
+        };
+        assert_eq!(not_the_listed_bytes(published, &listed), None);
+        assert_eq!(
+            not_the_listed_bytes(changed, &listed),
+            Some(format!(
+                "the file's SHA-256 is {}, not the listed {}",
+                hex(&Sha256::digest(changed)),
+                hex(&Sha256::digest(published))
+            ))
+        );
+        let unlisted = entry("Standalone", "1.2.3.4", "2012");
+        assert_eq!(not_the_listed_bytes(changed, &unlisted), None);
     }
 
     fn without_oid(name: &str) -> Entry {

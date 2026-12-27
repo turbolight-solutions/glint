@@ -14,6 +14,7 @@ use glint_corpus::{
     DOCUMENTS_FILE, Documents, Pointer, build_dir, latest_path,
 };
 use glint_extract::Format;
+use sha2::{Digest, Sha256};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -728,6 +729,61 @@ fn a_cached_page_that_is_not_the_module_fails_the_build() {
         "nothing is published"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `MANIFEST` with `sha256` given for its `Standalone` entry.
+fn manifest_with_sha256(sha256: &str) -> String {
+    let url = "url = \"https://example.test/Standalone.asn\"";
+    assert!(MANIFEST.contains(url));
+    MANIFEST.replace(url, &format!("{url}\nsha256 = \"{sha256}\""))
+}
+
+fn sha256_of(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[test]
+fn a_file_with_the_listed_sha256_is_used() {
+    let manifest = manifest_with_sha256(&sha256_of(STANDALONE.as_bytes()));
+    let (dir, output) = build_with_sources("sha256", &manifest, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(read_corpus(&dir).by_name("Standalone").len(), 1);
+}
+
+#[test]
+fn a_cached_file_with_another_sha256_fails_the_build() {
+    // The cached file is the module the entry names, but not the bytes the entry lists: it is downloaded again,
+    // and when that fails too the build fails before writing anything.
+    let manifest = manifest_with_sha256(&sha256_of(b"the file as its publisher released it"));
+    let (dir, output) = build_with_sources("sha256-other", &manifest, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("Standalone 1.2.3.4 from https://example.test/Standalone.asn"),
+        "{stderr}"
+    );
+    assert!(
+        !dir.join("out").join(latest_path()).exists(),
+        "nothing is published"
+    );
+}
+
+#[test]
+fn a_sha256_that_is_not_a_digest_is_refused() {
+    let (_, output) = build_with_sources("sha256-short", &manifest_with_sha256("5758BE54"), &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("`sha256` of Standalone is not 64 lowercase hexadecimal digits"),
+        "{stderr}"
+    );
 }
 
 #[test]
