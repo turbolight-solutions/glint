@@ -61,6 +61,9 @@ pub struct Options {
     /// The document the checked modules are published in, when checking a corpus module: imports prefer modules of
     /// the same document.
     pub home_document: Option<String>,
+    /// The edition of [`Self::home_document`] that the checked modules are from, where the document has editions:
+    /// within the document, imports prefer modules of the same edition.
+    pub home_edition: Option<String>,
     /// Report Glint's own style rules for new text (`W170`, `W171`, `E172`, `W173`); off for published modules.
     pub policy_checks: bool,
     /// Compare the labels and module identifiers of the draft's OIDs with the corpus label table (W142, W143,
@@ -87,6 +90,7 @@ impl Default for Options {
             oid_collisions: true,
             resolution_notes: true,
             home_document: None,
+            home_edition: None,
             policy_checks: true,
             oid_labels: true,
             oid_synonyms: false,
@@ -175,7 +179,7 @@ pub fn analyze_with_context<'c>(
     let first_context = graph.units.len();
     let mut context_modules = Vec::new();
     for source in context {
-        context_modules.extend(graph.add_draft(source.text, &source.parse));
+        context_modules.extend(graph.add_context(source.text, &source.parse));
     }
     let context_ids: Vec<SourceId> = (first_context..graph.units.len())
         .filter_map(|i| u32::try_from(i).ok().map(SourceId))

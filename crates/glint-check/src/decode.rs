@@ -5,19 +5,21 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use glint_corpus::{CorpusProvider, Oid};
+use glint_corpus::{CorpusProvider, ModuleSource, Oid};
 use glint_decode::{Hint, OidName, Oracle};
 use glint_ir::{IrSet, ObjectSetId, Value};
 use glint_sema::{Analysis, DraftSource, Options, ParsedCorpus, analyze};
 use glint_syntax::{ParseOptions, parse_source_with};
 
-fn options(home_document: Option<String>) -> Options {
+/// The options for the modules of `home`, or for modules of no corpus document.
+fn options(home: Option<&ModuleSource>) -> Options {
     Options {
         oid_collisions: false,
         oid_labels: false,
         policy_checks: false,
         resolution_notes: false,
-        home_document,
+        home_document: home.map(|source| source.document.clone()),
+        home_edition: home.and_then(|source| source.edition.clone()),
         ..Options::default()
     }
 }
@@ -37,7 +39,7 @@ pub(crate) fn with_corpus_module<T>(
     };
     let options = Options {
         parsed: parsed.clone(),
-        ..options(Some(record.source.document.clone()))
+        ..options(Some(&record.source))
     };
     let analysis = analyze(vec![source], corpus, &options);
     f(&analysis, &record.name)

@@ -657,3 +657,321 @@ fn assigned_identifier_may_use_an_imported_value() {
     let found = run(text);
     assert!(found.is_empty(), "{found:?}");
 }
+
+const N_1997: &str = "N { 1 2 3 3 } DEFINITIONS ::= BEGIN Old ::= INTEGER END";
+const N_2012: &str = "N { 1 2 3 7 } DEFINITIONS ::= BEGIN New ::= INTEGER END";
+/// Writes out the identifier of the 1997 `N`.
+const A: &str =
+    "A { 1 2 4 1 } DEFINITIONS ::= BEGIN IMPORTS Old FROM N { 1 2 3 3 }; TA ::= Old END";
+/// Imports `N` by name alone, and from it a type that only the 1997 `N` has.
+const B: &str = "B { 1 2 4 2 } DEFINITIONS ::= BEGIN IMPORTS Old FROM N; TB ::= Old END";
+
+/// A corpus of modules of another body, each `(document, edition, name, oid, text)`.
+fn editions_corpus(records: &[(&str, &str, &str, &str, &str)]) -> glint_corpus::Corpus {
+    use glint_corpus::{Corpus, CorpusData, ModuleSource, SourceKind};
+    let recs: Vec<Rec<'_>> = records
+        .iter()
+        .map(|&(_, _, name, oid, text)| Rec {
+            name,
+            oid: Some(oid),
+            rfc: 1,
+            text,
+        })
+        .collect();
+    let mut modules = corpus(&recs).into_data().modules;
+    for (module, &(document, edition, ..)) in modules.iter_mut().zip(records) {
+        module.source = ModuleSource {
+            body: "itu-t".to_owned(),
+            document: document.to_owned(),
+            edition: Some(edition.to_owned()),
+            url: None,
+            section: None,
+            kind: SourceKind::Standalone,
+            errata: Vec::new(),
+        };
+    }
+    Corpus::from_data(CorpusData {
+        modules,
+        ..CorpusData::default()
+    })
+}
+
+/// The two editions of `N` in X.1, and `siblings` with `B` in the 1999 edition of X.2.
+fn x2_corpus(siblings: &[(&'static str, &'static str, &'static str)]) -> glint_corpus::Corpus {
+    let mut records = vec![
+        ("X.1", "1997", "N", "1.2.3.3", N_1997),
+        ("X.1", "2012", "N", "1.2.3.7", N_2012),
+        ("X.2", "1999", "B", "1.2.4.2", B),
+    ];
+    records.extend(
+        siblings
+            .iter()
+            .map(|&(name, oid, text)| ("X.2", "1999", name, oid, text)),
+    );
+    editions_corpus(&records)
+}
+
+/// Checks `text` as a module of that edition of `document`, as the corpus build checks a corpus module.
+fn check_as(
+    text: &str,
+    corpus: &glint_corpus::Corpus,
+    document: &str,
+    edition: Option<&str>,
+) -> Vec<glint_sema::Finding> {
+    let options = Options {
+        oid_collisions: false,
+        oid_labels: false,
+        policy_checks: false,
+        home_document: Some(document.to_owned()),
+        home_edition: edition.map(str::to_owned),
+        ..Options::default()
+    };
+    check_with(text, corpus, &options)
+}
+
+// design spec: import resolution order, rule 3
+#[test]
+fn a_name_only_import_takes_the_edition_that_its_document_names() {
+    let corpus = x2_corpus(&[("A", "1.2.4.1", A)]);
+    let findings = check_as(B, &corpus, "X.2", Some("1999"));
+    assert!(!has(&findings, "E101"), "{:?}", codes(&findings));
+    assert_eq!(
+        notes_of(&findings, "I103"),
+        ["`A` of the same document imports `N` with the identifier 1.2.3.3"]
+    );
+}
+
+#[test]
+fn a_draft_follows_its_own_modules_whatever_their_order() {
+    let corpus = x2_corpus(&[]);
+    for text in [format!("{A}\n{B}"), format!("{B}\n{A}")] {
+        let findings = check_with(&text, &corpus, &Options::default());
+        assert!(!has(&findings, "E101"), "{:?}", codes(&findings));
+        assert_eq!(
+            notes_of(&findings, "I103"),
+            ["`A` of the same document imports `N` with the identifier 1.2.3.3"]
+        );
+    }
+}
+
+#[test]
+fn a_document_that_names_two_editions_decides_nothing() {
+    let c = "C { 1 2 4 3 } DEFINITIONS ::= BEGIN IMPORTS New FROM N { 1 2 3 7 }; TC ::= New END";
+    let corpus = x2_corpus(&[("A", "1.2.4.1", A), ("C", "1.2.4.3", c)]);
+    let findings = check_as(B, &corpus, "X.2", Some("1999"));
+    assert!(has(&findings, "E101"), "{:?}", codes(&findings));
+    assert!(notes_of(&findings, "I103").is_empty());
+}
+
+#[test]
+fn an_edition_that_the_corpus_lacks_decides_nothing() {
+    let a = "A { 1 2 4 1 } DEFINITIONS ::= BEGIN IMPORTS Old FROM N { 1 2 3 5 }; TA ::= Old END";
+    let corpus = x2_corpus(&[("A", "1.2.4.1", a)]);
+    let findings = check_as(B, &corpus, "X.2", Some("1999"));
+    assert!(has(&findings, "E101"), "{:?}", codes(&findings));
+}
+
+// Only an identifier that is written out counts: a value's needs its module resolved, and the choice would then
+// depend on the order in which modules are loaded.
+#[test]
+fn an_identifier_given_through_a_value_decides_nothing() {
+    let whole = "A { 1 2 4 1 } DEFINITIONS ::= BEGIN IMPORTS Old FROM N n-1997;
+        n-1997 OBJECT IDENTIFIER ::= { 1 2 3 3 } TA ::= Old END";
+    let last_arc = "A { 1 2 4 1 } DEFINITIONS ::= BEGIN IMPORTS Old FROM N { 1 2 3 edition };
+        edition INTEGER ::= 3 TA ::= Old END";
+    for a in [whole, last_arc] {
+        let corpus = x2_corpus(&[("A", "1.2.4.1", a)]);
+        let findings = check_as(B, &corpus, "X.2", Some("1999"));
+        assert!(has(&findings, "E101"), "{a}: {:?}", codes(&findings));
+    }
+}
+
+// X.680 32.3: the names of the root arcs, and the `name(number)` form, are not value references
+#[test]
+fn an_identifier_written_with_arc_names_decides() {
+    let a = "A { 1 2 4 1 } DEFINITIONS ::= BEGIN
+        IMPORTS Old FROM N { iso member-body(2) 3 edition(3) }; TA ::= Old END";
+    let corpus = x2_corpus(&[("A", "1.2.4.1", a)]);
+    let findings = check_as(B, &corpus, "X.2", Some("1999"));
+    assert!(!has(&findings, "E101"), "{:?}", codes(&findings));
+}
+
+// design spec: import resolution order, rule 3
+#[test]
+fn a_module_of_the_document_in_another_edition_comes_before_other_documents() {
+    let n_2005 = "N { 1 2 3 5 } DEFINITIONS ::= BEGIN Mid ::= INTEGER END";
+    let b = "B { 1 2 4 2 } DEFINITIONS ::= BEGIN IMPORTS Mid FROM N; TB ::= Mid END";
+    let corpus = editions_corpus(&[
+        ("X.1", "1997", "N", "1.2.3.3", N_1997),
+        ("X.1", "2012", "N", "1.2.3.7", N_2012),
+        ("X.2", "2005", "N", "1.2.3.5", n_2005),
+        ("X.2", "1999", "B", "1.2.4.2", b),
+    ]);
+    let findings = check_as(b, &corpus, "X.2", Some("1999"));
+    assert!(!has(&findings, "E101"), "{:?}", codes(&findings));
+    assert!(notes_of(&findings, "I103").is_empty());
+}
+
+#[test]
+fn the_modules_of_another_edition_of_the_document_do_not_decide() {
+    let a_2005 =
+        "A { 1 2 4 9 } DEFINITIONS ::= BEGIN IMPORTS New FROM N { 1 2 3 7 }; TA ::= New END";
+    let b_2005 = "B { 1 2 4 10 } DEFINITIONS ::= BEGIN IMPORTS New FROM N; TB ::= New END";
+    let corpus = editions_corpus(&[
+        ("X.1", "1997", "N", "1.2.3.3", N_1997),
+        ("X.1", "2012", "N", "1.2.3.7", N_2012),
+        ("X.2", "1999", "A", "1.2.4.1", A),
+        ("X.2", "1999", "B", "1.2.4.2", B),
+        ("X.2", "2005", "A", "1.2.4.9", a_2005),
+        ("X.2", "2005", "B", "1.2.4.10", b_2005),
+    ]);
+    for (text, edition, identifier) in [(B, "1999", "1.2.3.3"), (b_2005, "2005", "1.2.3.7")] {
+        let findings = check_as(text, &corpus, "X.2", Some(edition));
+        assert!(!has(&findings, "E101"), "{edition}: {:?}", codes(&findings));
+        assert_eq!(
+            notes_of(&findings, "I103"),
+            [format!(
+                "`A` of the same document imports `N` with the identifier {identifier}"
+            )]
+        );
+    }
+}
+
+#[test]
+fn within_a_document_an_import_takes_the_module_of_the_importer_s_edition() {
+    let corpus = editions_corpus(&[
+        (
+            "X.1",
+            "1997",
+            "Q",
+            "1.2.6.3",
+            "Q { 1 2 6 3 } DEFINITIONS ::= BEGIN OldOnly ::= INTEGER END",
+        ),
+        (
+            "X.1",
+            "2012",
+            "Q",
+            "1.2.6.7",
+            "Q { 1 2 6 7 } DEFINITIONS ::= BEGIN NewOnly ::= INTEGER END",
+        ),
+    ]);
+    let p = |oid: &str, symbol: &str| {
+        format!("P {{ {oid} }} DEFINITIONS ::= BEGIN IMPORTS {symbol} FROM Q; T ::= {symbol} END")
+    };
+    for (text, edition) in [
+        (p("1 2 5 3", "OldOnly"), "1997"),
+        (p("1 2 5 7", "NewOnly"), "2012"),
+    ] {
+        let findings = check_as(&text, &corpus, "X.1", Some(edition));
+        assert!(!has(&findings, "E101"), "{edition}: {:?}", codes(&findings));
+        assert!(notes_of(&findings, "I103").is_empty(), "{edition}");
+    }
+}
+
+// X.680 13.11: an identifier that no module has is not a name alone
+#[test]
+fn an_import_with_an_identifier_that_the_corpus_lacks_does_not_follow_the_document() {
+    let b = "B { 1 2 4 2 } DEFINITIONS ::= BEGIN IMPORTS New FROM N { 1 2 3 5 }; TB ::= New END";
+    let corpus = x2_corpus(&[("A", "1.2.4.1", A)]);
+    let findings = check_as(b, &corpus, "X.2", Some("1999"));
+    let mismatch = findings.iter().find(|f| f.code == "W102").unwrap();
+    assert!(
+        mismatch.message.contains("its identifier is 1.2.3.7"),
+        "{}",
+        mismatch.message
+    );
+}
+
+#[test]
+fn a_pin_overrides_what_the_document_names() {
+    let b = "B { 1 2 4 2 } DEFINITIONS ::= BEGIN IMPORTS New FROM N; TB ::= New END";
+    let corpus = x2_corpus(&[("A", "1.2.4.1", A)]);
+    let options = Options {
+        home_document: Some("X.2".to_owned()),
+        home_edition: Some("1999".to_owned()),
+        ..with_pin("N", "1.2.3.7")
+    };
+    let findings = check_with(b, &corpus, &options);
+    assert!(!has(&findings, "E101"), "{:?}", codes(&findings));
+}
+
+// design spec: import resolution order, rule 3
+#[test]
+fn what_the_document_names_comes_before_another_edition_of_the_document() {
+    let n_2005 = "N { 1 2 3 5 } DEFINITIONS ::= BEGIN Mid ::= INTEGER END";
+    let corpus = editions_corpus(&[
+        ("X.1", "1997", "N", "1.2.3.3", N_1997),
+        ("X.1", "2012", "N", "1.2.3.7", N_2012),
+        ("X.2", "2005", "N", "1.2.3.5", n_2005),
+        ("X.2", "1999", "A", "1.2.4.1", A),
+        ("X.2", "1999", "B", "1.2.4.2", B),
+    ]);
+    let findings = check_as(B, &corpus, "X.2", Some("1999"));
+    assert!(!has(&findings, "E101"), "{:?}", codes(&findings));
+    assert_eq!(
+        notes_of(&findings, "I103"),
+        ["`A` of the same document imports `N` with the identifier 1.2.3.3"]
+    );
+}
+
+// Two RFCs may publish one module under one identifier (RFC 3852 and RFC 5652 both have
+// `CryptographicMessageSyntax2004`): the import takes the one that an import with the identifier takes.
+#[test]
+fn an_identifier_that_two_records_share_names_the_one_an_import_by_identifier_finds() {
+    let v = |oid: &str, symbol: &str| {
+        format!("V {{ {oid} }} DEFINITIONS ::= BEGIN {symbol} ::= INTEGER END")
+    };
+    let (obsoleted, current, other) = (
+        v("1 2 3 1", "Gone"),
+        v("1 2 3 1", "Kept"),
+        v("1 2 3 9", "Other"),
+    );
+    let corpus = corpus(&[
+        Rec {
+            name: "V",
+            oid: Some("1.2.3.1"),
+            rfc: 1000,
+            text: &obsoleted,
+        },
+        Rec {
+            name: "V",
+            oid: Some("1.2.3.1"),
+            rfc: 2000,
+            text: &current,
+        },
+        Rec {
+            name: "V",
+            oid: Some("1.2.3.9"),
+            rfc: 3000,
+            text: &other,
+        },
+    ]);
+    let text = "A DEFINITIONS ::= BEGIN IMPORTS Kept FROM V { 1 2 3 1 }; TA ::= Kept END
+        B DEFINITIONS ::= BEGIN IMPORTS Kept FROM V; TB ::= Kept END";
+    let findings = check_with(text, &corpus, &Options::default());
+    assert!(!has(&findings, "E101"), "{:?}", codes(&findings));
+}
+
+// Modules of other documents checked in the same run are not of the importer's document.
+#[test]
+fn a_module_of_another_document_in_the_run_does_not_decide() {
+    use glint_sema::{DraftSource, SnippetOptions, analyze_with_context};
+    use glint_syntax::{ParseOptions, parse_source_with};
+    let source = |text: &str| DraftSource {
+        text: text.to_owned(),
+        parse: parse_source_with(text, ParseOptions::default()),
+    };
+    let corpus = x2_corpus(&[]);
+    let options = Options::default();
+    let findings = analyze_with_context(
+        vec![source(B)],
+        Vec::new(),
+        vec![source(A)],
+        &SnippetOptions::default(),
+        &corpus,
+        &options,
+    )
+    .findings;
+    assert!(has(&findings, "E101"), "{:?}", codes(&findings));
+    assert!(notes_of(&findings, "I103").is_empty());
+}

@@ -139,7 +139,7 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
             && let Some((_, rec)) = record
         {
             if resolved.candidates.len() > 1 && resolved.matched == Matched::NameOnly {
-                let finding = Finding::new(
+                let mut finding = Finding::new(
                     "I103",
                     format!(
                         "`{}` resolved to {} ({} candidates)",
@@ -149,6 +149,12 @@ pub(super) fn check(ctx: &mut Ctx<'_, '_, '_>) {
                     ),
                     ctx.loc(clause.module_range),
                 );
+                if let (Some(sibling), Some(oid)) = (&resolved.named_by, &rec.oid) {
+                    finding = finding.with_note(format!(
+                        "`{sibling}` of the same document imports `{}` with the identifier {oid}",
+                        clause.module_name
+                    ));
+                }
                 ctx.report(finding);
             }
             if rec.source.is_draft() {

@@ -1362,3 +1362,47 @@ fn a_missing_name_imported_by_two_identifiers_is_two_missing_modules() {
         ]
     );
 }
+
+/// A module of that edition of a document of another body.
+fn edition_record(document: &str, edition: &str, text: &str) -> ModuleRecord {
+    let mut module = record(1, text);
+    module.source = ModuleSource {
+        body: "itu-t".to_owned(),
+        document: document.to_owned(),
+        edition: Some(edition.to_owned()),
+        url: None,
+        section: None,
+        kind: SourceKind::Standalone,
+        errata: Vec::new(),
+    };
+    module
+}
+
+// design spec: import resolution order, rule 3
+#[test]
+fn a_corpus_input_imports_by_name_from_its_own_edition() {
+    // The later edition of `Q` comes first in the corpus.
+    let corpus = corpus(vec![
+        edition_record(
+            "X.1",
+            "2012",
+            "Q { 1 2 6 7 } DEFINITIONS ::= BEGIN NewOnly ::= INTEGER END",
+        ),
+        edition_record(
+            "X.1",
+            "1997",
+            "Q { 1 2 6 3 } DEFINITIONS ::= BEGIN OldOnly ::= INTEGER END",
+        ),
+        edition_record(
+            "X.1",
+            "1997",
+            "P { 1 2 5 3 } DEFINITIONS ::= BEGIN IMPORTS OldOnly FROM Q; T ::= OldOnly END",
+        ),
+    ]);
+    let result = run(&[ClosureInput::Corpus { record: 2 }], &corpus, AS_WRITTEN);
+    assert!(
+        text_of(&result, "Q").contains("OldOnly"),
+        "{:?}",
+        names(&result)
+    );
+}

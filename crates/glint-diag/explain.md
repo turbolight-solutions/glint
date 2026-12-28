@@ -229,6 +229,8 @@ END
 
 An import resolved by name to one of several corpus modules with the same name. The note says which one was chosen; pin another with `--pin Name=rfcNNNN` or add the module's object identifier to `IMPORTS`.
 
+When the other modules of the document write out the identifier of one of those modules in their own `IMPORTS`, and of no other, the import follows them, and the finding names a module that does. An identifier given through a value reference does not count, and neither do the modules of other documents checked in the same run.
+
 ## E104
 
 The same module is imported twice (by name or by identifier), or a module imports itself (X.680 13.16 e).
