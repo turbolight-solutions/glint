@@ -29,7 +29,7 @@ Implemented so far (M1, M2, M3, M4, M5, the decoder of the codegen and decoder d
 | `E107` | error | Value reference in an `AssignedIdentifier` does not meet 13.9 | X.680 13.9 | `tests/imports.rs` |
 | `E110` | error | Undefined reference, or external reference to a module or symbol absent from IMPORTS. Covers type, class and value references (including OID components and tag numbers); names inside class definitions, object bodies, object sets, value sets and actual parameters are checked too, an actual parameter once its dummy says what it is | X.680 14.4–14.7 | `tests/symbols.rs`, `tests/x683.rs` |
 | `E111` | error | Two assignments with the same name | X.680 13.21; X.683 8.2 | `tests/symbols.rs` |
-| `W112` | warning | Unused import (no mention of the name outside IMPORTS/EXPORTS) | policy | `tests/symbols.rs` |
+| `W112` | warning | Unused import (no mention of the name outside IMPORTS/EXPORTS, and no imported module identified by it) | policy | `tests/symbols.rs` |
 | `E113` | error | Duplicate identifier among components (after `COMPONENTS OF`) or alternatives | X.680 25.14, 29.10 | `tests/tags.rs` |
 | `E114` | error | Symbol imported from two modules, used without `Module.symbol`. A bare name the module also defines is its own definition (see `W115`) | X.680 13.20, 14.6 | `tests/symbols.rs` |
 | `W115` | warning | Symbol both imported and defined in the module: valid with every use of the import written `Module.symbol`, but deprecated. Once per name, on the definition | X.680 13.20 | `tests/symbols.rs` |

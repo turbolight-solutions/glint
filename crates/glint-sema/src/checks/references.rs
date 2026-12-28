@@ -7,7 +7,7 @@ use glint_syntax::{SyntaxKind, SyntaxNode, TextRange};
 use super::Ctx;
 use crate::finding::Finding;
 use crate::graph::{Lookup, QualifiedError};
-use crate::model::Symbol;
+use crate::model::{AssignedId, Symbol};
 use crate::view::{defined_type_ref, tokens};
 
 const BUILTIN_CLASSES: &[&str] = &["TYPE-IDENTIFIER", "ABSTRACT-SYNTAX"];
@@ -228,7 +228,7 @@ pub(super) fn check_reference(
     }
 }
 
-// W112: a name that never appears outside IMPORTS and EXPORTS
+// W112: a name that never appears outside IMPORTS and EXPORTS, and identifies no imported module
 fn check_unused_imports(ctx: &mut Ctx<'_, '_, '_>) {
     let model = &ctx.loaded.model;
     let defining: HashSet<TextRange> = model.symbols.iter().map(|s| s.name_range).collect();
@@ -249,6 +249,20 @@ fn check_unused_imports(ctx: &mut Ctx<'_, '_, '_>) {
         });
         if !inside_clause {
             used.insert(token.text().to_owned());
+        }
+    }
+    // X.680 13.9: the identifier of an imported module may be a value reference, or begin with one. The labels of
+    // its `name(number)` components are not references.
+    for clause in &model.imports {
+        match &clause.assigned {
+            Some((AssignedId::Defined { name, .. }, _)) => {
+                used.insert(name.clone());
+            }
+            Some((AssignedId::Oid { group }, _)) => {
+                let identifier = ctx.eval.eval_oid_group(ctx.module, group);
+                used.extend(identifier.references.into_iter().map(|(_, name, _)| name));
+            }
+            None => {}
         }
     }
     let mut findings = Vec::new();

@@ -310,7 +310,7 @@ END
 
 ## W112
 
-A name is imported but never used outside `IMPORTS`.
+A name is imported but never used outside `IMPORTS`. A value that identifies an imported module (`FROM InformationFramework informationFramework`, X.680 13.9) is used.
 
 ```asn1 bad
 A DEFINITIONS ::= BEGIN

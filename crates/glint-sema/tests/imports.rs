@@ -644,3 +644,16 @@ fn a_symbol_that_a_draft_module_does_not_export_gets_the_note_too() {
         ["the document cites `draft-a-v-03`; the corpus has `-05`"]
     );
 }
+
+// X.680 13.9
+#[test]
+fn assigned_identifier_may_use_an_imported_value() {
+    // No module is named `NotItsName`: the clause finds `Base` only if `base-oid`, imported from `Ids`, is evaluated.
+    let text = "Ids { 1 3 6 1 4 1 99 9 } DEFINITIONS ::= BEGIN
+            base-oid OBJECT IDENTIFIER ::= { 1 3 6 1 4 1 99 1 } END
+        M DEFINITIONS ::= BEGIN
+            IMPORTS base-oid FROM Ids { 1 3 6 1 4 1 99 9 } Name FROM NotItsName base-oid;
+            T ::= SEQUENCE { n Name } END";
+    let found = run(text);
+    assert!(found.is_empty(), "{found:?}");
+}
