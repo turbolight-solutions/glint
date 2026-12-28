@@ -402,13 +402,23 @@ impl<'c> ModuleGraph<'c> {
         }
     }
 
+    /// Resolves the imports of one module: first the clauses whose module identifier uses no value, then the others.
+    /// A value in an identifier comes from a clause of the first kind, wherever that clause is written (X.680 13.9).
     fn resolve_module(&mut self, id: ModuleId) {
         let clause_count = self.module(id).map_or(0, |m| m.model.imports.len());
         let needs_evaluation = |graph: &Self, clause: usize| {
-            graph
+            let assigned = graph
                 .module(id)
                 .and_then(|m| m.model.imports.get(clause))
-                .is_some_and(|c| matches!(c.assigned, Some((AssignedId::Defined { .. }, _))))
+                .and_then(|c| c.assigned.as_ref());
+            match assigned {
+                None => false,
+                Some((AssignedId::Defined { .. }, _)) => true,
+                Some((AssignedId::Oid { group }, _)) => {
+                    let evaluated = Evaluator::new(graph).eval_oid_group(id, group);
+                    !evaluated.references.is_empty()
+                }
+            }
         };
         let (simple, deferred): (Vec<usize>, Vec<usize>) =
             (0..clause_count).partition(|&clause| !needs_evaluation(self, clause));

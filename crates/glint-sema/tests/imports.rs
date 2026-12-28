@@ -658,6 +658,33 @@ fn assigned_identifier_may_use_an_imported_value() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+// X.680 13.9 b: the clauses of IMPORTS are in no order
+#[test]
+fn an_identifier_in_braces_may_use_a_value_that_a_later_clause_imports() {
+    // `{ arc 1 }` is the identifier of `Base`, and no module is named `NotItsName`.
+    let text = "Ids { 1 3 6 1 4 1 99 9 } DEFINITIONS ::= BEGIN
+            arc OBJECT IDENTIFIER ::= { 1 3 6 1 4 1 99 } END
+        M DEFINITIONS ::= BEGIN
+            IMPORTS Name FROM NotItsName { arc 1 } arc FROM Ids { 1 3 6 1 4 1 99 9 };
+            T ::= SEQUENCE { n Name } END";
+    let found = run(text);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+// X.680 13.9 a
+#[test]
+fn an_identifier_in_braces_may_use_a_value_of_the_module_built_on_a_later_import() {
+    // `{ own 1 }` is the identifier of `Base`, and no module is named `NotItsName`.
+    let text = "Ids { 1 3 6 1 4 1 99 9 } DEFINITIONS ::= BEGIN
+            arc OBJECT IDENTIFIER ::= { 1 3 6 1 4 1 } END
+        M DEFINITIONS ::= BEGIN
+            IMPORTS Name FROM NotItsName { own 1 } arc FROM Ids { 1 3 6 1 4 1 99 9 };
+            own OBJECT IDENTIFIER ::= { arc 99 }
+            T ::= SEQUENCE { n Name } END";
+    let found = run(text);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 const N_1997: &str = "N { 1 2 3 3 } DEFINITIONS ::= BEGIN Old ::= INTEGER END";
 const N_2012: &str = "N { 1 2 3 7 } DEFINITIONS ::= BEGIN New ::= INTEGER END";
 /// Writes out the identifier of the 1997 `N`.
