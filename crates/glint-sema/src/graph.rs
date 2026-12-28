@@ -1,7 +1,7 @@
 //! The set of loaded modules (the draft's own and those pulled from the corpus) and import resolution.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use glint_corpus::{CorpusProvider, ModuleRecord, Oid, pinned_record, preferred};
@@ -112,6 +112,9 @@ pub struct ResolvedImport {
     pub candidates: Vec<usize>,
     /// The `AssignedIdentifier` is present but the module of that OID is not known; resolved by name instead.
     pub oid_mismatch: bool,
+    /// The name of a module of the importer's document whose IMPORTS writes out the identifier of the target, when
+    /// that is what chose the target among several candidates of the name.
+    pub named_by: Option<String>,
 }
 
 impl ResolvedImport {
@@ -122,6 +125,7 @@ impl ResolvedImport {
             assigned_oid: None,
             candidates: Vec::new(),
             oid_mismatch: false,
+            named_by: None,
         }
     }
 }
@@ -133,6 +137,8 @@ pub struct LoadedModule {
     pub origin: Origin,
     /// The document the module is from, whose modules an import by name alone finds first.
     pub document: Option<String>,
+    /// The edition of that document the module is from, where it is known and the document has editions.
+    pub edition: Option<String>,
     pub node: ast::Module,
     pub model: Rc<ModuleModel>,
     pub oid: Option<Oid>,
@@ -184,6 +190,8 @@ pub struct ModuleGraph<'c> {
     pub modules: Vec<LoadedModule>,
     corpus_loaded: HashMap<usize, ModuleId>,
     copies: HashMap<usize, usize>,
+    /// The modules added by [`Self::add_context`].
+    context: HashSet<ModuleId>,
     resolved_up_to: usize,
     builtin: Option<ModuleId>,
 }
@@ -210,6 +218,7 @@ impl<'c> ModuleGraph<'c> {
             modules: Vec::new(),
             corpus_loaded: HashMap::new(),
             copies: HashMap::new(),
+            context: HashSet::new(),
             resolved_up_to: 0,
             builtin: None,
         }
@@ -267,6 +276,14 @@ impl<'c> ModuleGraph<'c> {
         self.add_unit(Origin::Draft, text, &ParsedUnit::new(parse))
     }
 
+    /// Adds the modules of an already parsed block of another document checked in the same run, and returns their
+    /// ids. Imports resolve to them as to the draft's own modules, but they are not of the draft's document.
+    pub fn add_context(&mut self, text: String, parse: &Parse) -> Vec<ModuleId> {
+        let ids = self.add_draft(text, parse);
+        self.context.extend(&ids);
+        ids
+    }
+
     fn add_unit(&mut self, origin: Origin, text: String, parsed: &ParsedUnit) -> Vec<ModuleId> {
         let source = SourceId(u32::try_from(self.units.len()).unwrap_or(u32::MAX));
         self.units.push(SourceUnit {
@@ -276,14 +293,17 @@ impl<'c> ModuleGraph<'c> {
             root: parsed.root.clone(),
             syntax_errors: parsed.syntax_errors.clone(),
         });
-        let document = match origin {
-            Origin::Corpus { record } => self
-                .corpus
-                .modules()
-                .get(record)
-                .map(|r| r.source.document.clone()),
-            Origin::Draft => self.options.home_document.clone(),
-            Origin::Builtin => None,
+        let (document, edition) = match origin {
+            Origin::Corpus { record } => {
+                self.corpus.modules().get(record).map_or((None, None), |r| {
+                    (Some(r.source.document.clone()), r.source.edition.clone())
+                })
+            }
+            Origin::Draft => (
+                self.options.home_document.clone(),
+                self.options.home_edition.clone(),
+            ),
+            Origin::Builtin => (None, None),
         };
         let mut ids = Vec::new();
         for (node, model) in &parsed.modules {
@@ -303,6 +323,7 @@ impl<'c> ModuleGraph<'c> {
                 source,
                 origin,
                 document: document.clone(),
+                edition: edition.clone(),
                 node: node.clone(),
                 model: Rc::clone(model),
                 oid,
@@ -415,6 +436,7 @@ impl<'c> ModuleGraph<'c> {
         let importer_oid = importer.oid.clone();
         let importer_name = importer.model.name.clone();
         let importer_document = importer.document.clone();
+        let importer_edition = importer.edition.clone();
 
         let assigned_oid = match &clause.assigned {
             Some((AssignedId::Oid { group }, _)) => {
@@ -514,15 +536,32 @@ impl<'c> ModuleGraph<'c> {
                     .is_some_and(ModuleRecord::resolvable_by_name)
             })
             .collect();
-        let same_document = importer_document.and_then(|document| {
-            candidates.iter().copied().find(|&index| {
-                self.corpus
-                    .modules()
-                    .get(index)
-                    .is_some_and(|m| m.source.document == document)
+        let source_of = |index: usize| self.corpus.modules().get(index).map(|m| &m.source);
+        let in_document: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|&index| {
+                source_of(index).is_some_and(|s| Some(&s.document) == importer_document.as_ref())
             })
-        });
-        let chosen = same_document.or_else(|| preferred(self.corpus, &candidates));
+            .collect();
+        let in_edition = in_document
+            .iter()
+            .copied()
+            .find(|&index| source_of(index).is_some_and(|s| s.edition == importer_edition));
+        let (chosen, named_by) = if let Some(record) = in_edition {
+            (Some(record), None)
+        } else if clause.assigned.is_none()
+            && let Some((record, sibling)) =
+                self.named_by_document(from, &clause.module_name, &candidates)
+        {
+            (Some(record), Some(sibling))
+        } else {
+            let fallback = in_document
+                .first()
+                .copied()
+                .or_else(|| preferred(self.corpus, &candidates));
+            (fallback, None)
+        };
         match chosen {
             Some(record) => {
                 let target = self.load_imported(record);
@@ -532,6 +571,7 @@ impl<'c> ModuleGraph<'c> {
                     assigned_oid,
                     candidates,
                     oid_mismatch,
+                    named_by,
                 }
             }
             None => ResolvedImport {
@@ -540,6 +580,62 @@ impl<'c> ModuleGraph<'c> {
                 ..ResolvedImport::unresolved()
             },
         }
+    }
+
+    /// Chooses among `candidates` the module that the importer's document names: the one whose identifier the other
+    /// modules of the document, in the importer's edition, write out where they import `module_name`. For a draft
+    /// these are the draft's own modules. Returns it with the name of one of those modules, for the note of `I103`.
+    /// `None` when they write out no identifier, more than one, or one that no candidate has.
+    ///
+    /// An identifier given through a value reference does not count. Its value is known only once its module is
+    /// resolved, and the choice must not depend on the order in which modules are loaded and resolved.
+    // design spec "Import resolution order", rule 3
+    fn named_by_document(
+        &self,
+        from: ModuleId,
+        module_name: &str,
+        candidates: &[usize],
+    ) -> Option<(usize, String)> {
+        if candidates.len() < 2 {
+            return None;
+        }
+        let importer = self.module(from)?;
+        let mut named: Vec<(Oid, String)> = Vec::new();
+        let mut read = |model: &ModuleModel| {
+            for clause in &model.imports {
+                if clause.module_name == module_name
+                    && let Some((AssignedId::Oid { group }, _)) = &clause.assigned
+                    && let Some(oid) = Evaluator::literal_oid(group)
+                {
+                    named.push((oid, model.name.clone()));
+                }
+            }
+        };
+        // Modules of the run's other documents are not of the importer's document, and theirs is not known.
+        let own = |id: ModuleId| !self.context.contains(&id);
+        if importer.is_draft() && own(from) {
+            let siblings = self.modules.iter().filter(|m| m.is_draft() && own(m.id));
+            for sibling in siblings.filter(|m| m.id != from) {
+                read(&sibling.model);
+            }
+        }
+        if let Some(document) = &importer.document {
+            for (record, module) in self.corpus.modules().iter().enumerate() {
+                if module.source.document == *document && module.source.edition == importer.edition
+                {
+                    for (_, model) in &self.options.parsed.get(record, &module.text).modules {
+                        read(model);
+                    }
+                }
+            }
+        }
+        let (oid, sibling) = named.first()?.clone();
+        if named.iter().any(|(other, _)| *other != oid) {
+            return None;
+        }
+        // Several records may have the identifier: the one that an import with it finds.
+        let record = self.corpus.by_oid(&oid)?;
+        candidates.contains(&record).then_some((record, sibling))
     }
 
     fn find_exact_oid(&self, oid: &Oid) -> Option<Candidate> {

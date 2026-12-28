@@ -407,6 +407,7 @@ pub fn closure(
                 .get_mut(usize::try_from(id.0).unwrap_or(usize::MAX))
             {
                 loaded.document = Some(module.source.document.clone());
+                loaded.edition.clone_from(&module.source.edition);
                 if loaded.model.name == module.name && loaded.oid.is_none() {
                     loaded.oid.clone_from(&module.oid);
                 }

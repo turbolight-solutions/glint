@@ -627,6 +627,63 @@ fn a_chain_of_listed_modules_is_fetched_to_its_end() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// design spec: import resolution order, rule 3
+#[test]
+fn an_import_by_name_takes_the_edition_that_its_document_names() {
+    // `Both` is listed in two editions. In TS 2, `Names` writes out the identifier of the older one and `ByName`
+    // imports `Both` by name alone, with a type that only the older one has.
+    let dir = std::env::temp_dir().join(format!("glint-src-editions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("rfc")).unwrap();
+    std::fs::create_dir_all(dir.join("cache")).unwrap();
+    std::fs::write(dir.join("rfc/rfc9997.txt"), IMPORTING_RFC).unwrap();
+    let mut manifest = String::from("[[body]]\nid = \"etsi\"\nnotice = \"ETSI credit\"\n");
+    for (document, edition, name, oid, body) in [
+        ("TS 1", "v1", "Both", "1.2.3.41", "OldOnly ::= INTEGER"),
+        ("TS 1", "v2", "Both", "1.2.3.42", "NewOnly ::= INTEGER"),
+        (
+            "TS 2",
+            "v1",
+            "Names",
+            "1.2.3.43",
+            "IMPORTS OldOnly FROM Both { 1 2 3 41 };\nA ::= OldOnly",
+        ),
+        (
+            "TS 2",
+            "v1",
+            "ByName",
+            "1.2.3.44",
+            "IMPORTS OldOnly FROM Both;\nB ::= OldOnly",
+        ),
+    ] {
+        let text = format!(
+            "{name} {{ {} }}\nDEFINITIONS ::= BEGIN\n{body}\nEND\n",
+            oid.replace('.', " ")
+        );
+        std::fs::write(dir.join(format!("cache/{name}-{oid}.asn")), text).unwrap();
+        manifest.push_str(&format!(
+            "\n[[module]]\nbody = \"etsi\"\ndocument = \"{document}\"\nedition = \"{edition}\"\nname = \"{name}\"\n\
+             oid = \"{oid}\"\nurl = \"https://example.test/{name}-{edition}.asn\"\ninclude = \"always\"\n"
+        ));
+    }
+    std::fs::write(dir.join("sources.toml"), manifest).unwrap();
+    let output = build_sources_in(&dir).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let corpus = read_corpus(&dir);
+    assert_eq!(corpus.by_name("Both").len(), 2);
+    let by_name = &corpus.modules()[corpus.by_name("ByName")[0]];
+    assert_ne!(
+        by_name.parse_status,
+        glint_corpus::ParseStatus::Errors,
+        "`OldOnly` is found in the edition that `Names` names"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn standalone_modules_join_the_corpus_beside_the_rfc_modules() {
     let (dir, output) = build_with_sources("join", MANIFEST, &[]);

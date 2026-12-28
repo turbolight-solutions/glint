@@ -105,6 +105,7 @@ pub(crate) fn lower_root(
                 .ok_or_else(|| "no such module".to_owned())
         })?;
         options.home_document = Some(record.source.document.clone());
+        options.home_edition.clone_from(&record.source.edition);
         parse_options = ParseOptions::corpus();
         texts.push(record.text.clone());
         record.name.clone()

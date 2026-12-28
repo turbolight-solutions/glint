@@ -1063,6 +1063,7 @@ fn check_record(record: &ModuleRecord, corpus: &Corpus, allowlist: &[AllowedOid]
         policy_checks: false,
         resolution_notes: false,
         home_document: Some(record.source.document.clone()),
+        home_edition: record.source.edition.clone(),
         ..Options::default()
     };
     let parse = parse_source_with(&record.text, ParseOptions::corpus());
@@ -1206,6 +1207,7 @@ fn audit_record(record: &ModuleRecord, corpus: &Corpus) -> Vec<AuditLine> {
         policy_checks: false,
         resolution_notes: false,
         home_document: Some(record.source.document.clone()),
+        home_edition: record.source.edition.clone(),
         own_document: Some(record.source.document.clone()),
         ..Options::default()
     };
