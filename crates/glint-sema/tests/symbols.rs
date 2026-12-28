@@ -109,6 +109,55 @@ fn unused_import() {
     assert_eq!(two(a, b), ["W112"]);
 }
 
+/// A document of three modules: `Ids` with its `definitions`, `Target` with the type `T`, and `M` with `imports`,
+/// which uses `T`.
+fn importing_through_ids(definitions: &str, imports: &str) -> Vec<&'static str> {
+    run(&format!(
+        "Ids {{1 3 9999 0}} DEFINITIONS ::= BEGIN {definitions} END
+         Target {{1 3 9999 1}} DEFINITIONS ::= BEGIN T ::= INTEGER END
+         M DEFINITIONS ::= BEGIN IMPORTS {imports}; U ::= T END"
+    ))
+}
+
+// X.680 13.9: a value reference may stand for a module's identifier
+#[test]
+fn an_import_that_identifies_a_module_is_used() {
+    let codes = importing_through_ids(
+        "target OBJECT IDENTIFIER ::= {1 3 9999 1}",
+        "target FROM Ids {1 3 9999 0} T FROM Target target",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn an_import_that_identifies_a_module_by_its_qualified_name_is_used() {
+    let codes = importing_through_ids(
+        "target OBJECT IDENTIFIER ::= {1 3 9999 1}",
+        "target FROM Ids {1 3 9999 0} T FROM Target Ids.target",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+// X.680 13.9, 32.3: a value reference may begin a module's identifier
+#[test]
+fn an_import_referred_to_in_a_module_identifier_is_used() {
+    let codes = importing_through_ids(
+        "root OBJECT IDENTIFIER ::= {1 3 9999}",
+        "root FROM Ids {1 3 9999 0} T FROM Target {root 1}",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+// X.680 32.3: the name of a `name(number)` component is a label, not a reference to the value of that name
+#[test]
+fn a_label_in_a_module_identifier_does_not_use_an_import_of_that_name() {
+    let codes = importing_through_ids(
+        "target OBJECT IDENTIFIER ::= {1 3 9999 1}",
+        "target FROM Ids {1 3 9999 0} T FROM Target {1 3 9999 target(1)}",
+    );
+    assert_eq!(codes, ["W112"]);
+}
+
 // X.680 13.20
 #[test]
 fn symbol_imported_from_two_modules_must_be_qualified() {
