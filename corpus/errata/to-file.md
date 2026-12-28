@@ -114,6 +114,14 @@ module imports `PKIX1Explicit93` with `PKIX1Explicit88`'s identifier (`...7.0.1`
 Glint `E001`, `E110` (88), `E101`, `W144` (97).
 Known errata: 5901, 5902.
 
+### RFC 5126, ETS-ElectronicSignatureFormats-ExplicitSyntax97
+
+`SignerLocation` and `PostalAddress` write `DirectoryString{maxSize}`, and nothing defines `maxSize`: the comment
+calls it the "maxSize parametrization as specified in X.683", but an actual parameter has to be a value. The module
+imports `DirectoryString {}` from the 2001 edition of X.520, which declares it as `DirectoryString{INTEGER:maxSize}`.
+Fix: give an upper bound, a value the module defines or one of X.520's `UpperBounds`. Glint `E110`.
+Known errata: none.
+
 ### RFC 2459, PKIX1Explicit93
 
 `pkcs9email ATTRIBUTE ::= { WITH SYNTAX PHGString, ID ... }`: the comma breaks the class's defined syntax. Glint `E152`.
