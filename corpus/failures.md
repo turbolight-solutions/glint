@@ -4,21 +4,21 @@ The errors corpus-build and `glint check` still report once every Verified RFC e
 and what would fix them. `corpus/errata/to-file.md` lists the defects to report to the RFC Editor; this file is the
 wider picture, Glint's own gaps included. Update it when a fix lands (see "How to update").
 
-As of 2026-12-04: corpus build `d2ec5ac6` (482 modules) from a mirror of 2026-11-07, with the errata list of
-2026-12-04.
+As of 2026-12-27: corpus build `8b24fda2` (543 modules) from a mirror of 2026-12-23, with the errata list of
+2026-12-23.
 
 ## Summary
 
-With every Verified erratum triaged (373 decisions, 113 applied), Glint still reports **833 errors in 64 RFC modules
-from 54 RFCs**, plus 239 inline mismatches (E300). Many of the module errors are not separate defects: two single
+With every Verified erratum triaged (375 decisions, 114 applied), Glint still reports **831 errors in 62 RFC modules
+from 52 RFCs**, plus 239 inline mismatches (E300). Many of the module errors are not separate defects: two single
 defects repeated line after line account for 240 of them.
 
 | Where | Errors | Modules or RFCs | Notes |
 | --- | --- | --- | --- |
-| RFC modules, maintained | 545 | 47 modules | A current RFC, or still imported by one |
-| RFC modules, unmaintained | 288 | 17 modules | Obsoleted RFC that no maintained module imports |
-| Internet-Draft modules | 66 | 17 modules | Drafts can be fixed in their next revision |
-| ITU-T and other modules | 10 | 4 modules | From `corpus/sources.toml` |
+| RFC modules, maintained | 545 | 44 modules | A current RFC, or still imported by one |
+| RFC modules, unmaintained | 286 | 18 modules | Obsoleted RFC that no maintained module imports |
+| Internet-Draft modules | 51 | 13 modules | Drafts can be fixed in their next revision |
+| ITU-T and other modules | 21 | 5 modules | From `corpus/sources.toml` |
 | Inline ASN.1 in RFCs (E300) | 239 | 298 RFCs checked | A snippet differs from its module; syntax errors in snippets are not reported |
 
 Warnings are left out throughout.
@@ -31,20 +31,20 @@ The largest cause is two defects repeated line after line, which are two errata 
 | --- | --- | --- | --- | --- | --- | --- |
 | One defect repeated | 7 | 240 | 0 | The same mistake on every line: OIDs written with dots inside braces, or every assignment ending in `;` | RFC 4534 (five modules), RFC 2524 (two) | One erratum per RFC |
 | Pre-X.680 or non-standard notation | 22 | 208 | 97 | Written before or outside X.680: `OCTETSTRING`, `SEQUENCE` as a name, macros, X.208 forms | RFC 1507, 1142, 1487, the GSS-API modules | Mostly none: historic or obsoleted |
-| Cascade from one syntax error | 10 | 196 | 179 | One broken clause (often `IMPORTS`) makes the rest of the module fail | RFC 3126 (two modules), 4683, 2797 | One fix per module |
+| Cascade from one syntax error | 10 | 194 | 177 | One broken clause (often `IMPORTS`) makes the rest of the module fail | RFC 3126 (two modules), 4683, 2797 | One fix per module |
 | Imported module missing from corpus | 4 | 144 | 7 | Imports from X.500 and other modules Glint does not bundle, so every use is "not defined" | RFC 1801, 2510, 3125 | Add the modules to `corpus/sources.toml` |
-| Individual semantic defects | 21 | 45 | 5 | Real, isolated errors: tag clashes, wrong classes, duplicate `UNIQUE` values, names a module does not export | RFC 3029, 9690, 4357, 5958, 2459 | Errata, most already in `to-file.md` |
+| Individual semantic defects | 19 | 45 | 5 | Real, isolated errors: tag clashes, wrong classes, duplicate `UNIQUE` values, names a module does not export | RFC 3029, 9690, 4357, 5958, 2459 | Errata, most already in `to-file.md` |
 
 ## Every RFC module with errors
 
-The 64 RFC modules that still have errors, worst first. Cause is assigned from each module's first findings and
+The 62 RFC modules that still have errors, worst first. Cause is assigned from each module's first findings and
 needs confirming for the smaller entries; "To file" is the section of `corpus/errata/to-file.md` the defect
 sits in, blank when no entry exists yet.
 
 | RFC | Module | Status | Maintained | Errors | Main codes | Cause | To file |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1801 | `MHS-DS-Definitions` | Exp | yes | 104 | E110 63, E001 38, E111 2, E011 1 | Missing import |  |
-| 3126 | `ETS-ElectronicSignatureFormats-88syntax` | Info (obs. by 5126) | no | 90 | E001 67, E010 14, E101 4, E131 3 | Cascade | low value |
+| 3126 | `ETS-ElectronicSignatureFormats-88syntax` | Info (obs. by 5126) | no | 89 | E001 67, E010 14, E101 3, E131 3 | Cascade | low value |
 | 4534 | `GSAKMPv1RekeySA` | PS | yes | 88 | E131 88 | Repeated defect | worth filing |
 | 3126 | `ETS-ElectronicSignatureFormats-97Syntax` | Info (obs. by 5126) | no | 73 | E001 72, E010 1 | Cascade | low value |
 | 2524 | `EMSD-SubmissionAndDeliveryProtocol` | Info | yes | 58 | E001 58 | Repeated defect |  |
@@ -57,7 +57,7 @@ sits in, blank when no entry exists yet.
 | 2156 | `Definitions` | PS | yes | 18 | E001 15, E110 2, E101 1 | Old notation |  |
 | 4534 | `GSAKMPv1DeRegistrationSA` | PS | yes | 16 | E131 16 | Repeated defect | worth filing |
 | 2524 | `EMSD-InterpersonalMessaging1995` | Info | yes | 15 | E001 15 | Repeated defect |  |
-| 2797 | `EnrollmentMessageSyntax` | PS (obs. by 5272) | no | 15 | E001 9, E110 4, E101 1, E131 1 | Cascade |  |
+| 2797 | `EnrollmentMessageSyntax` | PS (obs. by 5272) | no | 14 | E001 9, E110 4, E131 1 | Cascade |  |
 | 3029 | `PKIXDVCS` | Exp | yes | 14 | E110 9, E101 2, E121 1, E122 1 | Semantic defect | worth filing |
 | 3125 | `ETS-ElectronicSignaturePolicies-88syntax` | Exp | yes | 11 | E110 9, E001 2 | Missing import | worth filing |
 | 1507 | `GSSAPI` | Exp | yes | 10 | E010 5, E001 4, E110 1 | Old notation |  |
@@ -78,6 +78,7 @@ sits in, blank when no entry exists yet.
 | 1024 | `OBJECT` | ? | yes | 3 | E001 2, E011 1 | Old notation |  |
 | 2875 | `DH-Sign` | PS (obs. by 6955) | no | 3 | E110 2, E001 1 | Old notation |  |
 | 3125 | `ETS-ElectronicSignaturePolicies-97Syntax` | Exp | yes | 3 | E101 3 | Semantic defect | worth filing |
+| 5126 | `ETS-ElectronicSignatureFormats-ExplicitSyntax97` | Info | yes | 3 | E110 3 | Semantic defect | worth filing |
 | 9690 | `CMS-RSA-KEM-2023` | PS | yes | 3 | E155 3 | Semantic defect | worth filing |
 | 1085 | `RFC1085-PS` | ? | yes | 2 | E001 2 | Old notation |  |
 | 1214 | `Top-Syntax` | Hist | yes | 2 | E001 2 | Old notation | low value |
@@ -91,13 +92,10 @@ sits in, blank when no entry exists yet.
 | 1224 | `MIB` | Exp | yes | 1 | E110 1 | Semantic defect |  |
 | 1495 | `MIME-MHS` | PS (obs. by 2156) | yes | 1 | E110 1 | Semantic defect |  |
 | 1901 | `COMMUNITY-BASED-SNMPv2` | Hist | yes | 1 | E001 1 | Old notation |  |
-| 2630 | `CryptographicMessageSyntax` | PS (obs. by 3369, 3370) | yes | 1 | E101 1 | Semantic defect |  |
 | 2649 | `SIGNEDOPERATIONS` | Exp | yes | 1 | E110 1 | Semantic defect |  |
-| 2985 | `PKCS-9` | Info | yes | 1 | E101 1 | Semantic defect |  |
 | 3161 | `PKIXTSP` | PS | yes | 1 | E001 1 | Cascade |  |
 | 3183 | `DOMSECSyntax` | Exp | yes | 1 | E001 1 | Cascade | worth filing |
 | 3416 | `SNMPv2-PDU` | Std | yes | 1 | E001 1 | Old notation |  |
-| 3739 | `PKIXqualified97` | PS | yes | 1 | E101 1 | Semantic defect |  |
 | 4301 | `SPDModule` | PS | yes | 1 | E001 1 | Cascade | worth filing |
 | 4357 | `GostR3411-94-DigestSyntax` | Info | yes | 1 | E156 1 | Semantic defect | worth filing |
 | 4910 | `MyModule` | Exp | yes | 1 | E110 1 | Semantic defect |  |
@@ -135,22 +133,19 @@ W301 or E300. That is why some applied errata (RFC 2631 5897, 3062 4899) added f
 
 ## Drafts and ITU-T modules
 
-17 Internet-Draft modules have 66 errors, and 4 ITU-T modules have 10. Drafts get no errata: their authors fix them
+13 Internet-Draft modules have 51 errors, and 5 ITU-T modules have 21. Drafts get no errata: their authors fix them
 in the next revision.
 
 | Document | Module | Errors | What is wrong |
 | --- | --- | --- | --- |
 | draft-wei-aic-identity-cert-02 | `VARWOF-AIC` | 12 | Broken module header, then types it never defines (E001, E110), tag clashes (E121) |
-| draft-ietf-plants-merkle-tree-certs-08 | `MerkleTreeCertificates` | 12 | A comma before `FROM` breaks `IMPORTS` (E001), so 11 imported names read as undefined (E110) |
 | draft-geng-acme-sm2dualcert-rotation-00 | `SM2-KEY-ROTATION-EXTENSIONS` | 10 | Invalid OID components (E131); imports `SubjectPublicKeyInfo` from a module that lacks it |
+| draft-ietf-lamps-cms-frodokem-01 | `CMS-FRODOKEM-2026` | 8 | Imports eight names that the certificates draft's `X509-FRODOKEM-2026` does not define (E101) |
 | draft-sharif-apki-agent-pki-01 | `APKI-2026` | 6 | OPTIONAL components with clashing tags (E121) |
-| draft-braet-sidrops-spa-profile-00 | `RPKI-SPA-2026` | 5 | Object definitions that do not match their class (E152, E153) |
-| draft-ietf-lamps-cms-fn-dsa-00 | `FN-DSA-Module-2026` | 3 | Imports objects the certificates draft does not define (E101, E110) |
 | draft-vangeest-lamps-update-asn1-signed-type-01 | `AsymmetricKeyPackageModuleV1-2026` | 4 | Uses the `CONTENT-TYPE` syntax that RFC 5911 erratum 2612 replaced (E152); keeps RFC 5958's `ALGORITHM` object sets where `PUBLIC-KEY` and `CONTENT-ENCRYPTION` ones are needed (E155, erratum 5962) |
-| 11 other drafts | 11 modules | 1 or 2 each | Single import, OID or parameter errors (E101, E131, E160, E152) |
-| ITU-T X.501 | `ServiceAdministration` | 6 | Open types in fixed-type fields (E159) |
+| 8 other drafts | 8 modules | 1 or 2 each | Single import, OID or parameter errors (E101, E110, E131, E160); one broken `IMPORTS` (E001, E121) |
+| ITU-T X.501 | `ServiceAdministration` (02/2001 and 10/2012), `InformationFramework` (08/1997) | 6 each | Open types in fixed-type fields (E159) |
 | ITU-T X.509 | `AuthenticationFramework`, `CertificateExtensions` | 2, 1 | Open types after OPTIONAL components (E121), one undefined value |
-| ITU-T X.420 | `PKCS7` | 1 | Imports a name its source module lacks (E101) |
 
 The ITU-T findings are probably checks Glint applies more strictly than X.681 requires (E121 and E159 on open
 types), not defects in the Recommendations; worth confirming before reporting anything to ITU-T.
@@ -169,7 +164,7 @@ Glint
 Errata to file
 
 - [ ] RFC 4534: OIDs written with dots inside braces, in all five modules (167 errors).
-- [ ] The other 17 "Worth filing" entries in `corpus/errata/to-file.md`, most important first.
+- [ ] The other 18 "Worth filing" entries in `corpus/errata/to-file.md`, most important first.
 - [ ] Consider new entries not in `to-file.md` yet: RFC 2524's assignments ending in `;` (73 errors,
   Informational), RFC 4210's inline `Certificate` where the module has `CMPCertificate`, RFC 9481's `11(11)` arc
   names, RFC 2025's `US(840)`.
@@ -191,8 +186,8 @@ unmaintained when its RFC is obsoleted and no maintained module of another docum
 - Module errors are corpus-build's findings of severity error, one row per finding. One defect can produce many
   findings, and a syntax error can hide later ones, so counts are not defect counts.
 - Inline counts come from `glint check` on each RFC's text with its errata applied, keeping E300, W301 and W302: the
-  checks Glint makes on inline ASN.1. They were last recounted in full on 2026-11-15; the errata patched since (RFC
-  4108 9288, 5911 9285, 5912 9255) leave them unchanged.
+  checks Glint makes on inline ASN.1. They were last recounted in full on 2026-11-15, not for the build named under
+  the title; the errata patched since (RFC 4108 9288, 5911 9285, 5912 9255) leave them unchanged.
 - Cause groups were assigned by reading each module's first findings; the small entries (5 errors or fewer) need
   confirming.
 
